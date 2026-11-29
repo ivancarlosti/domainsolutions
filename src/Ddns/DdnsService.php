@@ -134,7 +134,11 @@ final class DdnsService
 
         $credentials = $this->requireCredentials();
         if (!ApprovedFqdn::matches($host, $credentials['approved_fqdn'])) {
-            throw new RuntimeException('The FQDN is not covered by the approved FQDN patterns.');
+            throw new RuntimeException(sprintf(
+                'The FQDN "%s" is not covered by the approved FQDN patterns (%s).',
+                $host,
+                trim((string) $credentials['approved_fqdn'])
+            ));
         }
 
         $provider = new AwsRoute53Provider($credentials);
@@ -159,7 +163,11 @@ final class DdnsService
 
         $credentials = $this->requireCredentials();
         if (!ApprovedFqdn::matches((string) $entry['ddns_fqdn'], $credentials['approved_fqdn'])) {
-            throw new RuntimeException('The FQDN is no longer covered by the approved patterns.');
+            throw new RuntimeException(sprintf(
+                'The FQDN "%s" is no longer covered by the approved FQDN patterns (%s).',
+                (string) $entry['ddns_fqdn'],
+                trim((string) $credentials['approved_fqdn'])
+            ));
         }
 
         $provider = new AwsRoute53Provider($credentials);

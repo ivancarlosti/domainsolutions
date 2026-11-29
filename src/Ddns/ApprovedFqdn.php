@@ -23,6 +23,33 @@ final class ApprovedFqdn
         return array_values(array_unique($clean));
     }
 
+    /**
+     * Suggest a hostname that the configured patterns accept, for use as a form
+     * placeholder. Wildcards are shown as a concrete example below the base.
+     */
+    public static function exampleHostname(string $raw): ?string
+    {
+        $patterns = self::patterns($raw);
+
+        foreach ($patterns as $pattern) {
+            if (!str_starts_with($pattern, '*.') || strlen($pattern) <= 2) {
+                continue;
+            }
+            $base = substr($pattern, 2);
+            if (self::normalizeHostname($base) !== null) {
+                return 'host.' . $base;
+            }
+        }
+
+        foreach ($patterns as $pattern) {
+            if (self::normalizeHostname($pattern) !== null) {
+                return $pattern;
+            }
+        }
+
+        return null;
+    }
+
     public static function matches(string $fqdn, string $raw): bool
     {
         $fqdn = rtrim(strtolower(trim($fqdn)), '.');

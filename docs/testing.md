@@ -17,7 +17,8 @@ composer test
 
 `tests/run.php` covers:
 
-* approved FQDN exact/wildcard matching and hostname normalization
+* approved FQDN exact/wildcard matching, hostname normalization and form
+  hostname examples
 * domain status normalization, including prohibited-status locks and expiry
 * secret encryption round-trip and masking
 * locale completeness, placeholder parity, negotiation and RTL direction

@@ -5,6 +5,7 @@ declare(strict_types=1);
 require __DIR__ . '/auth.php';
 
 use DomainSolutions\Auth\Session;
+use DomainSolutions\Ddns\ApprovedFqdn;
 use DomainSolutions\Security\Security;
 use DomainSolutions\ServiceFactory;
 
@@ -26,6 +27,7 @@ try {
 } catch (\Throwable $e) {
     $configError = $e->getMessage();
 }
+$approvedExample = $approved !== '' ? ApprovedFqdn::exampleHostname($approved) : null;
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     Session::requireCsrf($_POST['csrf'] ?? null);
@@ -107,12 +109,13 @@ if (!$hasAws) {
             <?= $view->csrfField() ?>
             <div>
                 <label for="ddns_fqdn"><?= $view->e($view->t('ddns.fqdn')) ?></label>
-                <input id="ddns_fqdn" name="ddns_fqdn" placeholder="host.<?= $view->e(explode(',', $approved)[0] ?? 'example.com') ?>" required>
+                <input id="ddns_fqdn" name="ddns_fqdn" placeholder="<?= $view->e($approvedExample ?? 'host.example.com') ?>" autocomplete="off" autocapitalize="none" spellcheck="false" required>
+                <p class="field-hint"><?= $view->e($view->t('ddns.fqdn_help')) ?> <span class="mono"><?= $view->e($approved) ?></span></p>
             </div>
             <div>
                 <label for="ddns_password"><?= $view->e($view->t('ddns.password')) ?></label>
                 <input id="ddns_password" type="password" name="ddns_password" minlength="8" autocomplete="new-password" required>
-                <p class="muted small"><?= $view->e($view->t('ddns.password_help')) ?></p>
+                <p class="field-hint"><?= $view->e($view->t('ddns.password_help')) ?></p>
             </div>
             <div>
                 <label for="record_type"><?= $view->e($view->t('ddns.record_type')) ?></label>
@@ -125,16 +128,16 @@ if (!$hasAws) {
             <div>
                 <label for="ttl"><?= $view->e($view->t('ddns.ttl')) ?></label>
                 <input id="ttl" type="number" name="ttl" min="30" max="86400" value="300" required>
+                <p class="field-hint"><?= $view->e($view->t('ddns.ttl_help')) ?></p>
             </div>
             <div>
                 <label for="description"><?= $view->e($view->t('ddns.description')) ?></label>
-                <input id="description" name="description" maxlength="255">
+                <input id="description" name="description" maxlength="255" placeholder="<?= $view->e($view->t('ddns.description_optional')) ?>">
             </div>
             <div class="form-actions">
                 <button type="submit" name="add_ddns" value="1" class="btn btn-primary"><?= $view->e($view->t('ddns.add')) ?></button>
             </div>
         </form>
-        <p class="muted small"><?= $view->e($view->t('aws.approved_fqdn')) ?>: <span class="mono"><?= $view->e($approved) ?></span></p>
     <?php endif; ?>
 </section>
 

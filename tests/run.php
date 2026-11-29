@@ -86,6 +86,14 @@ test('approved FQDN exact match and wildcard', function (): void {
     checkTrue(ApprovedFqdn::matches('a.b.example.com', '*.example.com'));
     checkSame(false, ApprovedFqdn::matches('example.com', '*.example.com'));
     checkSame(false, ApprovedFqdn::matches('evil-example.com', 'example.com'));
+    checkSame(false, ApprovedFqdn::matches('teste.dns.icc.gg', 'dns.icc.gg'));
+    checkTrue(ApprovedFqdn::matches('teste.dns.icc.gg', '*.dns.icc.gg'));
+    checkTrue(ApprovedFqdn::matches('teste.dns.icc.gg', 'dns.icc.gg, *.dns.icc.gg'));
+    checkSame(false, ApprovedFqdn::matches('dns.icc.gg', '*.dns.icc.gg'));
+    checkSame('host.dns.icc.gg', ApprovedFqdn::exampleHostname('*.dns.icc.gg'));
+    checkSame('host.dns.icc.gg', ApprovedFqdn::exampleHostname('dns.icc.gg, *.dns.icc.gg'));
+    checkSame('dns.icc.gg', ApprovedFqdn::exampleHostname('dns.icc.gg'));
+    checkSame(null, ApprovedFqdn::exampleHostname(''));
     checkSame('host.example.com', ApprovedFqdn::normalizeHostname(' Host.Example.COM. '));
     checkSame(null, ApprovedFqdn::normalizeHostname('bad_host.example'));
 });

@@ -2,7 +2,7 @@ name: domainsolutions
 
 services:
   domainsolutions:
-    image: ghcr.io/ivancarlosti/ddnsonroute53:latest
+    image: ghcr.io/ivancarlosti/domainsolutions:latest
     env_file: .env
     container_name: domainsolutions
     restart: unless-stopped

@@ -46,8 +46,22 @@ A hostname is accepted only when it matches the credential configuration:
 * exact hostname: `ddns.example.com`
 * wildcard: `*.home.example.com` (one or more labels below the base)
 
+A pattern without a wildcard is exact-only. `dns.icc.gg` approves that single
+hostname, so `teste.dns.icc.gg` is rejected. Use `*.dns.icc.gg` to approve every
+hostname *below* `dns.icc.gg`, or list both patterns when the base hostname is
+also needed:
+
+```text
+dns.icc.gg, *.dns.icc.gg
+```
+
+A wildcard matches one or more labels (`a.dns.icc.gg`, `a.b.dns.icc.gg`) but
+never the base itself, and it never matches a look-alike such as
+`evildns.icc.gg`.
+
 Patterns are comma/space separated. An empty pattern list denies every DDNS
-request. The same check is enforced when creating or updating entries in the UI.
+request. The same check is enforced when creating or updating entries in the UI,
+and the DDNS form shows the configured patterns under the hostname field.
 
 ## Credentials and migration
 
