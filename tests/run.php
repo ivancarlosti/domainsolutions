@@ -16,6 +16,7 @@ require_once dirname(__DIR__) . '/dbconfig.php';
 
 use DomainSolutions\Auth\Recaptcha;
 use DomainSolutions\Ddns\ApprovedFqdn;
+use DomainSolutions\Http\CurlHttpClient;
 use DomainSolutions\Http\HttpClientInterface;
 use DomainSolutions\Http\HttpResponse;
 use DomainSolutions\I18n\Translator;
@@ -228,6 +229,32 @@ test('reCAPTCHA verification', function (): void {
     checkSame(0, count($unused->requests));
 
     checkSame(null, Recaptcha::fromEnv(new FakeHttpClient([])), 'captcha must stay off without keys');
+});
+
+test('curl client emits no deprecation notices', function (): void {
+    if (!function_exists('curl_init')) {
+        // Hosts without ext-curl cannot exercise the client; the Docker image has it.
+        return;
+    }
+
+    $deprecations = [];
+    set_error_handler(static function (int $type, string $message) use (&$deprecations): bool {
+        if ($type === E_DEPRECATED) {
+            $deprecations[] = $message;
+        }
+
+        return true;
+    });
+
+    try {
+        $client = new CurlHttpClient(1);
+        $response = $client->request('GET', 'http://127.0.0.1:1/', ['retries' => 0, 'timeout' => 1]);
+    } finally {
+        restore_error_handler();
+    }
+
+    checkSame(0, $response->status, 'a refused connection must report as a network error');
+    checkSame([], $deprecations, 'deprecation notices');
 });
 
 $ssoOutput = [];

@@ -27,6 +27,11 @@ jobs:
           docker compose -f docker/docker-compose.test.yml run --rm app \
             sh -lc "find public src bin migrations tests dbconfig.php -name '*.php' -print0 | xargs -0 -n1 php -l"
 
+      - name: 🧭 Deprecation guard
+        run: |
+          ! grep -rnE '\b(curl_close|curl_multi_close|curl_share_close|xml_parser_free)[[:space:]]*\(' \
+            --include='*.php' src public bin tests migrations dbconfig.php
+
       - name: 🔬 Unit tests
         run: docker compose -f docker/docker-compose.test.yml run --rm app php tests/run.php
 

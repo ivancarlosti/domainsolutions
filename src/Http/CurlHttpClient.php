@@ -81,7 +81,7 @@ final class CurlHttpClient implements HttpClientInterface
         $result = curl_exec($ch);
         $status = (int) curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
         $error = curl_error($ch);
-        curl_close($ch);
+        // Deprecated in PHP 8.5: the CurlHandle is freed when $ch goes out of scope.
 
         if ($result === false) {
             return new HttpResponse(0, $responseHeaders, 'Network error: ' . $error);
