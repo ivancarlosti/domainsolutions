@@ -108,6 +108,14 @@ nothing.
 
 ## Risks
 
+- The integration suite now runs the code baked into the image, so `src/` edits
+  require `docker compose -f docker/docker-compose.test.yml build app`. This is
+  documented and makes local runs match CI, which they previously did not.
+- If a future test needs a host file outside `tests/`, another read-only mount is
+  required. Keep `tests/` in `.dockerignore` so the suite is not shipped.
+- Dependabot #5 and #6 had to be rebased **after** this change landed, otherwise
+  their checks stayed red for the vendor-mount reason. Both were audited above.
+
 ## Outcome
 
 Released as v8.2.2 (`2e9bf78`, `533cc2b`) and v8.2.3 (`e2bf88b`).
@@ -131,12 +139,3 @@ Released as v8.2.2 (`2e9bf78`, `533cc2b`) and v8.2.3 (`e2bf88b`).
   `ac3616e`, the GitHub Release was created and `build.yml` re-run. The following
   release (`v8.2.3`) pushed its tag normally, so this is transient GitHub
   git-server behaviour rather than a workflow defect.
-
-
-- The integration suite now runs the code baked into the image, so `src/` edits
-  require `docker compose -f docker/docker-compose.test.yml build app`. This is
-  documented and makes local runs match CI, which they previously did not.
-- If a future test needs a host file outside `tests/`, another read-only mount is
-  required. Keep `tests/` in `.dockerignore` so the suite is not shipped.
-- Dependabot #5 and #6 must be rebased **after** this change lands, otherwise
-  their checks stay red for the vendor-mount reason. Both were audited above.
