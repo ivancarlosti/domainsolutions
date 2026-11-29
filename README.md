@@ -21,6 +21,32 @@ browser.
 [![Code of Conduct](https://img.shields.io/badge/Code%20of%20Conduct-2.1-4baaaa)](https://github.com/ivancarlosti/domainsolutions?tab=coc-ov-file)
 <!-- endbuttons -->
 
+## Screenshots
+
+The screenshots use the light theme with demo data. Every hostname, IP address and
+credential shown is a documentation example (`example.com`, RFC 5737 addresses and
+AWS' published sample key), never production data.
+
+| Sign in | First-run setup |
+| --- | --- |
+| [![Sign-in screen with Keycloak SSO and local account form](docs/screenshots/01-login.png)](docs/screenshots/01-login.png) | [![Setup wizard for creating the first administrator](docs/screenshots/02-setup-wizard.png)](docs/screenshots/02-setup-wizard.png) |
+
+| Dashboard | DDNS entries |
+| --- | --- |
+| [![Dashboard with domain, DDNS and alert counters plus recent activity](docs/screenshots/03-dashboard.png)](docs/screenshots/03-dashboard.png) | [![DDNS entries with enabled, silent and disabled hostnames](docs/screenshots/04-manage-ddns.png)](docs/screenshots/04-manage-ddns.png) |
+
+| AWS credentials | Registrar domain pool |
+| --- | --- |
+| [![Encrypted Route 53 credentials and approved FQDN patterns](docs/screenshots/05-manage-aws.png)](docs/screenshots/05-manage-aws.png) | [![Registrar pool across ENOM, OpenSRS, OpenProvider and 101Domain](docs/screenshots/06-registrars.png)](docs/screenshots/06-registrars.png) |
+
+| Alerts | Users |
+| --- | --- |
+| [![Active expiry and silent-client alerts with delivery history](docs/screenshots/07-alerts.png)](docs/screenshots/07-alerts.png) | [![Local password and SSO-only user accounts](docs/screenshots/08-manage-users.png)](docs/screenshots/08-manage-users.png) |
+
+| DDNS logs | Settings |
+| --- | --- |
+| [![Paginated DDNS audit log with update and error entries](docs/screenshots/09-view-logs.png)](docs/screenshots/09-view-logs.png) | [![Locale, theme, alert rules, SMTP and runtime health settings](docs/screenshots/10-settings.png)](docs/screenshots/10-settings.png) |
+
 ## Modules
 
 | Module | What it does |
