@@ -49,8 +49,17 @@ docker compose -f docker/docker-compose.test.yml run --rm app
 ```
 
 The compose file builds the production image, starts MariaDB 11.4, mounts the
-repository and runs `tests/integration.php` with `AUTH_METHOD=none`, so the suite
-never depends on real sign-in credentials. It covers:
+`tests/` directory over the image (the image itself excludes `tests/` through
+`.dockerignore`) and runs `tests/integration.php` with `AUTH_METHOD=none`, so the
+suite never depends on real sign-in credentials. Because the code under test is
+the code baked into the image, rebuild it after changing `src/`, `public/`,
+`migrations/` or `dbconfig.php`:
+
+```bash
+docker compose -f docker/docker-compose.test.yml build app
+```
+
+It covers:
 
 * migration/schema creation
 * encrypted AWS secret at rest and round-trip through the repository

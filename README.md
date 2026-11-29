@@ -175,7 +175,8 @@ composer install
 composer lint
 composer test
 
-# Integration tests with MariaDB
+# Integration tests with MariaDB (rebuild after changing src/, public/ or migrations/)
+docker compose -f docker/docker-compose.test.yml build app
 docker compose -f docker/docker-compose.test.yml run --rm app
 ```
 

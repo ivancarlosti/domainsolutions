@@ -38,5 +38,8 @@ services:
       DB_PASSWORD: domainsolutions
       LOG_RETENTION_DAYS: "30"
     volumes:
-      - ..:/var/www/html
+      # The image ships the app and vendor/ but excludes tests/ (.dockerignore),
+      # so mount only the suite. Mounting the whole repo would shadow the
+      # image's vendor/ and break on a fresh checkout, where vendor/ is absent.
+      - ../tests:/var/www/html/tests:ro
     command: ["php", "tests/integration.php"]
