@@ -1,0 +1,39 @@
+name: domainsolutions-test
+
+services:
+  db:
+    image: mariadb:11.4
+    environment:
+      MARIADB_ROOT_PASSWORD: root
+      MARIADB_DATABASE: domainsolutions_test
+      MARIADB_USER: domainsolutions
+      MARIADB_PASSWORD: domainsolutions
+    healthcheck:
+      test: ["CMD", "mariadb-admin", "ping", "-h", "127.0.0.1", "-uroot", "-proot", "--silent"]
+      interval: 3s
+      timeout: 5s
+      retries: 30
+
+  app:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    depends_on:
+      db:
+        condition: service_healthy
+    working_dir: /var/www/html
+    environment:
+      APP_ENV: testing
+      APP_DEBUG: "1"
+      APP_TIMEZONE: UTC
+      APP_SECRET: integration-test-secret-not-for-production
+      SETUP_TOKEN: integration-test-token
+      DS_AUTO_MIGRATE: "true"
+      DB_SERVER: db
+      DB_NAME: domainsolutions_test
+      DB_USERNAME: domainsolutions
+      DB_PASSWORD: domainsolutions
+      LOG_RETENTION_DAYS: "30"
+    volumes:
+      - ..:/var/www/html
+    command: ["php", "tests/integration.php"]

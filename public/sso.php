@@ -9,14 +9,19 @@
 /**
  * Build the Keycloak authorization-code login URL.
  */
-function keycloak_login_url(): string
+function keycloak_login_url(?string $state = null): string
 {
-    return KEYCLOAK_BASE_URL . '/realms/' . rawurlencode(KEYCLOAK_REALM) . '/protocol/openid-connect/auth?' . http_build_query([
+    $params = [
         'client_id' => KEYCLOAK_CLIENT_ID,
         'response_type' => 'code',
         'redirect_uri' => KEYCLOAK_REDIRECT_URI,
         'scope' => 'openid email profile',
-    ]);
+    ];
+    if ($state !== null && $state !== '') {
+        $params['state'] = $state;
+    }
+
+    return KEYCLOAK_BASE_URL . '/realms/' . rawurlencode(KEYCLOAK_REALM) . '/protocol/openid-connect/auth?' . http_build_query($params);
 }
 
 /**

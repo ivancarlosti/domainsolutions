@@ -1,0 +1,15 @@
+{
+  "data": [
+    {
+      "id": 301,
+      "domain": { "name": "delta", "extension": "example" },
+      "status": "active",
+      "expiration_date": "2027-03-01",
+      "renewal_date": "2027-02-01",
+      "auto_renew": true,
+      "is_locked": false,
+      "nameservers": ["ns1.example", "ns2.example"]
+    }
+  ],
+  "meta": { "total": 1 }
+}

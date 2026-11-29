@@ -1,0 +1,73 @@
+<?php
+
+declare(strict_types=1);
+
+namespace DomainSolutions\Registrar;
+
+use DomainSolutions\Http\CurlHttpClient;
+
+final class RegistrarPool
+{
+    /** @var array<string, RegistrarInterface> */
+    private array $registrars;
+
+    /**
+     * @param array<string, RegistrarInterface>|null $registrars
+     */
+    public function __construct(?array $registrars = null)
+    {
+        if ($registrars !== null) {
+            $this->registrars = $registrars;
+            return;
+        }
+
+        $http = new CurlHttpClient(REGISTRAR_TIMEOUT);
+        $this->registrars = [
+            'enom' => new EnomRegistrar($http),
+            'opensrs' => new OpenSrsRegistrar($http),
+            'openprovider' => new OpenProviderRegistrar($http),
+            '101domain' => new Domain101Registrar($http),
+        ];
+    }
+
+    /**
+     * @return array<string, RegistrarInterface>
+     */
+    public function all(): array
+    {
+        return $this->registrars;
+    }
+
+    /**
+     * @return array<string, RegistrarInterface>
+     */
+    public function configured(): array
+    {
+        return array_filter($this->registrars, static fn (RegistrarInterface $r): bool => $r->configured());
+    }
+
+    public function get(string $id): ?RegistrarInterface
+    {
+        return $this->registrars[$id] ?? null;
+    }
+
+    /**
+     * @return list<array<string, mixed>>
+     */
+    public function metadata(): array
+    {
+        $rows = [];
+        foreach ($this->registrars as $registrar) {
+            $rows[] = [
+                'id' => $registrar->id(),
+                'label_key' => 'registrar.provider.' . $registrar->id(),
+                'account' => $registrar->account(),
+                'configured' => $registrar->configured(),
+                'beta' => $registrar->capabilities()->beta,
+                'capabilities' => $registrar->capabilities(),
+            ];
+        }
+
+        return $rows;
+    }
+}

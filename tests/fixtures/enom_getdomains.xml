@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<interface-response>
+  <ErrCount>0</ErrCount>
+  <GetDomains>
+    <DomainCount>3</DomainCount>
+    <Domains>
+      <Domain>
+        <DomainID>101</DomainID>
+        <DomainName>alpha.example</DomainName>
+        <ExpirationDate>2027-02-01</ExpirationDate>
+        <Status>Active</Status>
+      </Domain>
+      <Domain>
+        <DomainID>102</DomainID>
+        <DomainName>beta.example</DomainName>
+        <ExpirationDate>2020-01-01</ExpirationDate>
+        <Status>Expired</Status>
+      </Domain>
+      <Domain>
+        <DomainID>103</DomainID>
+        <SLD>gamma</SLD>
+        <TLD>example</TLD>
+        <ExpirationDate>2027-09-10</ExpirationDate>
+        <Status>Registered</Status>
+      </Domain>
+    </Domains>
+  </GetDomains>
+</interface-response>

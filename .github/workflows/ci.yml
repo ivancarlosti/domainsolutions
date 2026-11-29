@@ -1,0 +1,38 @@
+name: ✅ CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: 🧪 Lint, unit and integration
+    runs-on: ubuntu-latest
+    steps:
+      - name: 📥 Checkout
+        uses: actions/checkout@v7
+
+      - name: 🐳 Validate compose
+        run: docker compose -f docker/docker-compose.test.yml config >/dev/null
+
+      - name: 🏗️ Build application image
+        run: docker compose -f docker/docker-compose.test.yml build app
+
+      - name: 🧹 Lint
+        run: |
+          docker compose -f docker/docker-compose.test.yml run --rm app \
+            sh -lc "find public src bin migrations tests dbconfig.php -name '*.php' -print0 | xargs -0 -n1 php -l"
+
+      - name: 🔬 Unit tests
+        run: docker compose -f docker/docker-compose.test.yml run --rm app php tests/run.php
+
+      - name: 🗄️ Integration tests
+        run: docker compose -f docker/docker-compose.test.yml run --rm app
+
+      - name: 🧽 Cleanup
+        if: always()
+        run: docker compose -f docker/docker-compose.test.yml down -v --remove-orphans

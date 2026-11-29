@@ -1,411 +1,233 @@
 <?php
-session_start();
-if (!isset($_SESSION['loggedin']) || $_SESSION['loggedin'] !== true) {
-    header('location: index.php');
-    exit;
-}
 
-include '../dbconfig.php';
-require '../vendor/autoload.php';
+declare(strict_types=1);
 
-use Aws\Route53\Route53Client;
-use Aws\Exception\AwsException;
+require __DIR__ . '/auth.php';
 
-// Clean up logs older than 30 days
-$cleanup_sql = "CALL CleanupOldLogs()";
-if ($cleanup_stmt = $link->prepare($cleanup_sql)) {
-    $cleanup_stmt->execute();
-    $cleanup_stmt->close();
-}
+use DomainSolutions\Auth\Session;
+use DomainSolutions\Security\Security;
+use DomainSolutions\ServiceFactory;
 
-// Fetch the approved FQDN from the database
-$approved_fqdn = '';
-$aws_sql = "SELECT approved_fqdn, region, access_key_id, secret_access_key, hosted_zone_id FROM aws_credentials LIMIT 1";
-if ($aws_result = $link->query($aws_sql)) {
-    if ($aws_result->num_rows > 0) {
-        $row = $aws_result->fetch_assoc();
-        $approved_fqdn = $row['approved_fqdn'];
-        $region = $row['region'];
-        $access_key_id = $row['access_key_id'];
-        $secret_access_key = $row['secret_access_key'];
-        $hosted_zone_id = $row['hosted_zone_id'];
-    } else {
-        die("No AWS credentials found in the database.");
-    }
-    $aws_result->free();
-} else {
-    die("Error fetching AWS credentials: " . $link->error);
-}
+$factory = new ServiceFactory($app);
+$entries = $factory->ddnsRepository();
+$service = $factory->ddns();
+$clientIp = Security::clientIp();
+$silentHours = $app->settings->int('alert_ddns_silent_hours', ALERT_DDNS_SILENT_HOURS);
+$silentBefore = $app->clock->now()->modify('-' . $silentHours . ' hours')->format('Y-m-d H:i:s');
+$approved = '';
+$hasAws = false;
 
-// Initialize the Route53 client
 try {
-    $route53 = new Route53Client([
-        'version' => 'latest',
-        'region' => $region,
-        'credentials' => [
-            'key' => $access_key_id,
-            'secret' => $secret_access_key,
-        ],
-    ]);
-} catch (AwsException $e) {
-    die("Error initializing Route53 client: " . $e->getMessage());
+    $credentials = $factory->credentials()->get();
+    if ($credentials !== null) {
+        $hasAws = true;
+        $approved = $credentials['approved_fqdn'];
+    }
+} catch (\Throwable $e) {
+    $configError = $e->getMessage();
 }
 
-// Handle form submission to add a new DDNS entry
-if ($_SERVER['REQUEST_METHOD'] == 'POST' && isset($_POST['add_ddns'])) {
-    $ddns_fqdn = $_POST['ddns_fqdn'];
-    $ddns_password = $_POST['ddns_password'];
-    $initial_ip = $_POST['initial_ip'];
-    $ttl = $_POST['ttl'];
-
-    // Validate input
-    if (empty($ddns_fqdn) || empty($ddns_password) || empty($initial_ip) || empty($ttl)) {
-        $error = "DDNS FQDN, password, initial IP, and TTL are required.";
-    } elseif (!filter_var($initial_ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4)) {
-        $error = "Invalid IPv4 address.";
-    } else {
-        // Check if the DDNS FQDN is a subdomain of the approved FQDN
-        if (strpos($ddns_fqdn, $approved_fqdn) === false || !preg_match('/^[a-zA-Z0-9-]+\.' . preg_quote($approved_fqdn, '/') . '$/', $ddns_fqdn)) {
-            $error = "DDNS FQDN must be a subdomain of $approved_fqdn.";
-        } else {
-            // Check if the DDNS entry already exists
-            $check_sql = "SELECT id FROM ddns_entries WHERE ddns_fqdn = ?";
-            if ($check_stmt = $link->prepare($check_sql)) {
-                $check_stmt->bind_param("s", $ddns_fqdn);
-                $check_stmt->execute();
-                $check_stmt->store_result();
-
-                if ($check_stmt->num_rows > 0) {
-                    $error = "DDNS entry with this FQDN already exists.";
-                } else {
-                    // Prepare the DNS record
-                    $changeBatch = [
-                        'Changes' => [
-                            [
-                                'Action' => 'UPSERT',
-                                'ResourceRecordSet' => [
-                                    'Name' => $ddns_fqdn . '.',
-                                    'Type' => 'A',
-                                    'TTL' => (int) $ttl,
-                                    'ResourceRecords' => [
-                                        [
-                                            'Value' => $initial_ip,
-                                        ],
-                                    ],
-                                ],
-                            ],
-                        ],
-                    ];
-
-                    try {
-                        // Create the DNS record in Route53
-                        $result = $route53->changeResourceRecordSets([
-                            'HostedZoneId' => $hosted_zone_id,
-                            'ChangeBatch' => $changeBatch,
-                        ]);
-
-                        // Insert the new DDNS entry into the database
-                        $insert_sql = "INSERT INTO ddns_entries (ddns_fqdn, ddns_password, last_ipv4, ttl) VALUES (?, ?, ?, ?)";
-                        if ($insert_stmt = $link->prepare($insert_sql)) {
-                            $insert_stmt->bind_param("sssi", $ddns_fqdn, $ddns_password, $initial_ip, $ttl);
-                            if ($insert_stmt->execute()) {
-                                $ddns_entry_id = $insert_stmt->insert_id;
-
-                                // Log the action
-                                $action = 'add';
-                                $ip_address = $_SERVER['REMOTE_ADDR'];
-                                $details = "Added DDNS entry with FQDN: $ddns_fqdn, Initial IP: $initial_ip, TTL: $ttl";
-                                $log_sql = "INSERT INTO ddns_logs (ddns_entry_id, action, ip_address, details) VALUES (?, ?, ?, ?)";
-                                if ($log_stmt = $link->prepare($log_sql)) {
-                                    $log_stmt->bind_param("isss", $ddns_entry_id, $action, $ip_address, $details);
-                                    $log_stmt->execute();
-                                    $log_stmt->close();
-                                }
-
-                                $success = "DDNS entry '$ddns_fqdn' added successfully!";
-                            } else {
-                                $error = "Error adding DDNS entry: " . $insert_stmt->error;
-                            }
-                            $insert_stmt->close();
-                        }
-                    } catch (AwsException $e) {
-                        $error = "Error updating Route53: " . $e->getAwsErrorMessage();
-                    }
-                }
-                $check_stmt->close();
-            }
+if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    Session::requireCsrf($_POST['csrf'] ?? null);
+    try {
+        if (isset($_POST['add_ddns'])) {
+            $service->createEntry(
+                (string) ($_POST['ddns_fqdn'] ?? ''),
+                (string) ($_POST['ddns_password'] ?? ''),
+                trim((string) ($_POST['initial_ip'] ?? '')),
+                (string) ($_POST['record_type'] ?? 'A'),
+                (int) ($_POST['ttl'] ?? 300),
+                trim((string) ($_POST['description'] ?? '')),
+                $clientIp
+            );
+            Session::flash('success', $view->t('ddns.added'));
+        } elseif (isset($_POST['update_entry'])) {
+            $service->updateEntry(
+                (int) ($_POST['ddns_id'] ?? 0),
+                trim((string) ($_POST['new_ip'] ?? '')),
+                (string) ($_POST['new_type'] ?? 'A'),
+                (int) ($_POST['new_ttl'] ?? 300),
+                trim((string) ($_POST['description'] ?? '')),
+                $clientIp
+            );
+            Session::flash('success', $view->t('ddns.updated'));
+        } elseif (isset($_POST['toggle_entry'])) {
+            $entries->setEnabled((int) ($_POST['ddns_id'] ?? 0), (string) ($_POST['enabled'] ?? '0') === '1');
+            Session::flash('success', $view->t('ddns.updated'));
+        } elseif (isset($_POST['reset_password'])) {
+            $service->resetPassword((int) ($_POST['ddns_id'] ?? 0), (string) ($_POST['new_password'] ?? ''));
+            Session::flash('success', $view->t('ddns.password_reset'));
+        } elseif (isset($_POST['delete_entry'])) {
+            $service->deleteEntry((int) ($_POST['ddns_id'] ?? 0), $clientIp);
+            Session::flash('success', $view->t('ddns.deleted'));
         }
+        header('Location: manage_ddns.php', true, 303);
+        exit;
+    } catch (\Throwable $e) {
+        $error = $e->getMessage();
     }
 }
 
-// Handle IP and TTL update for a DDNS entry
-if ($_SERVER['REQUEST_METHOD'] == 'POST' && isset($_POST['update_ip'])) {
-    $ddns_id = $_POST['ddns_id'];
-    $new_ip = $_POST['new_ip'];
-    $new_ttl = $_POST['new_ttl'];
-
-    // Validate input
-    if (empty($new_ip) || empty($new_ttl)) {
-        $error = "IP and TTL are required.";
-    } elseif (!filter_var($new_ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4)) {
-        $error = "Invalid IPv4 address.";
-    } else {
-        // Fetch the DDNS entry
-        $fetch_sql = "SELECT ddns_fqdn FROM ddns_entries WHERE id = ?";
-        if ($fetch_stmt = $link->prepare($fetch_sql)) {
-            $fetch_stmt->bind_param("i", $ddns_id);
-            $fetch_stmt->execute();
-            $fetch_stmt->store_result();
-            $fetch_stmt->bind_result($ddns_fqdn);
-            $fetch_stmt->fetch();
-            $fetch_stmt->close();
-
-            // Prepare the DNS record update
-            $changeBatch = [
-                'Changes' => [
-                    [
-                        'Action' => 'UPSERT',
-                        'ResourceRecordSet' => [
-                            'Name' => $ddns_fqdn . '.',
-                            'Type' => 'A',
-                            'TTL' => (int) $new_ttl,
-                            'ResourceRecords' => [
-                                [
-                                    'Value' => $new_ip,
-                                ],
-                            ],
-                        ],
-                    ],
-                ],
-            ];
-
-            try {
-                // Update the DNS record in Route53
-                $result = $route53->changeResourceRecordSets([
-                    'HostedZoneId' => $hosted_zone_id,
-                    'ChangeBatch' => $changeBatch,
-                ]);
-
-                // Update the IP and TTL in the database
-                $update_sql = "UPDATE ddns_entries SET last_ipv4 = ?, ttl = ?, last_update = NOW() WHERE id = ?";
-                if ($update_stmt = $link->prepare($update_sql)) {
-                    $update_stmt->bind_param("sii", $new_ip, $new_ttl, $ddns_id);
-                    if ($update_stmt->execute()) {
-                        // Log the action
-                        $action = 'update';
-                        $ip_address = $_SERVER['REMOTE_ADDR'];
-                        $details = "Updated IP: $new_ip, TTL: $new_ttl";
-                        $log_sql = "INSERT INTO ddns_logs (ddns_entry_id, action, ip_address, details) VALUES (?, ?, ?, ?)";
-                        if ($log_stmt = $link->prepare($log_sql)) {
-                            $log_stmt->bind_param("isss", $ddns_id, $action, $ip_address, $details);
-                            $log_stmt->execute();
-                            $log_stmt->close();
-                        }
-
-                        $success = "IP and TTL updated successfully for '$ddns_fqdn'!";
-                    } else {
-                        $error = "Error updating IP and TTL: " . $update_stmt->error;
-                    }
-                    $update_stmt->close();
-                }
-            } catch (AwsException $e) {
-                $error = "Error updating Route53: " . $e->getAwsErrorMessage();
-            }
-        }
-    }
+$search = trim((string) ($_GET['search'] ?? ''));
+$filter = (string) ($_GET['filter'] ?? '');
+$rows = $entries->all($search);
+if ($filter === 'silent') {
+    $rows = array_values(array_filter($rows, static function (array $row) use ($silentBefore): bool {
+        $seen = $row['last_seen_at'] ?? $row['last_update'] ?? $row['created_at'] ?? null;
+        return (int) $row['enabled'] === 1 && ($seen === null || $seen < $silentBefore);
+    }));
 }
+$totalCount = (int) ($app->db->scalar('SELECT COUNT(*) FROM ddns_entries') ?? 0);
 
-// Handle DDNS entry deletion
-if (isset($_GET['delete'])) {
-    $ddns_id = $_GET['delete'];
-
-    // Fetch the DDNS entry to get the FQDN and last IP
-    $fetch_sql = "SELECT ddns_fqdn, last_ipv4, ttl FROM ddns_entries WHERE id = ?";
-    if ($fetch_stmt = $link->prepare($fetch_sql)) {
-        $fetch_stmt->bind_param("i", $ddns_id);
-        $fetch_stmt->execute();
-        $fetch_stmt->store_result();
-        $fetch_stmt->bind_result($ddns_fqdn, $last_ipv4, $ttl);
-        $fetch_stmt->fetch();
-        $fetch_stmt->close();
-
-        // Prepare the DNS record deletion
-        $changeBatch = [
-            'Changes' => [
-                [
-                    'Action' => 'DELETE',
-                    'ResourceRecordSet' => [
-                        'Name' => $ddns_fqdn . '.',
-                        'Type' => 'A',
-                        'TTL' => (int) $ttl,
-                        'ResourceRecords' => [
-                            [
-                                'Value' => $last_ipv4,
-                            ],
-                        ],
-                    ],
-                ],
-            ],
-        ];
-
-        try {
-            // Delete the DNS record in Route53
-            $result = $route53->changeResourceRecordSets([
-                'HostedZoneId' => $hosted_zone_id,
-                'ChangeBatch' => $changeBatch,
-            ]);
-
-            // Delete the DDNS entry from the database
-            $delete_sql = "DELETE FROM ddns_entries WHERE id = ?";
-            if ($delete_stmt = $link->prepare($delete_sql)) {
-                $delete_stmt->bind_param("i", $ddns_id);
-                if ($delete_stmt->execute()) {
-                    $success = "DDNS entry deleted successfully and Route53 record removed!";
-                } else {
-                    $error = "Error deleting DDNS entry: " . $delete_stmt->error;
-                }
-                $delete_stmt->close();
-            }
-        } catch (AwsException $e) {
-            $error = "Error updating Route53: " . $e->getAwsErrorMessage();
-        }
-    }
+$view->head($view->t('ddns.title'), 'app-page');
+$view->nav('ddns', $user);
+?>
+<main class="container">
+<?php
+$view->pageHeader($view->t('ddns.title'), $view->t('ddns.subtitle'));
+$view->flashes();
+if (isset($error)) {
+    $view->alert('error', $error);
 }
-
-// Fetch all DDNS entries from the database
-$sql = "SELECT id, ddns_fqdn, ddns_password, last_ipv4, ttl, last_update FROM ddns_entries";
-$ddns_entries = [];
-if ($result = $link->query($sql)) {
-    while ($row = $result->fetch_assoc()) {
-        $ddns_entries[] = $row;
-    }
-    $result->free();
+if (isset($configError)) {
+    $view->alert('error', $configError);
+}
+if (!$hasAws) {
+    $view->alert('warning', $view->t('ddns.no_aws'));
 }
 ?>
-<!DOCTYPE html>
-<html lang="en">
 
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Manage DDNS Entries</title>
-    <link rel="stylesheet" href="style.css">
-    <script src="table_sort.js"></script>
-    <style>
-        th.sortable {
-            cursor: pointer;
-            position: relative;
-        }
+<section class="card">
+    <div class="card-header"><h2><?= $view->e($view->t('ddns.add')) ?></h2></div>
+    <?php if (!$hasAws): ?>
+        <p class="muted"><?= $view->e($view->t('ddns.configure_aws_first')) ?></p>
+        <a class="btn btn-primary" href="manage_aws.php"><?= $view->e($view->t('nav.aws')) ?></a>
+    <?php else: ?>
+        <form method="post" action="manage_ddns.php" class="grid-form">
+            <?= $view->csrfField() ?>
+            <div>
+                <label for="ddns_fqdn"><?= $view->e($view->t('ddns.fqdn')) ?></label>
+                <input id="ddns_fqdn" name="ddns_fqdn" placeholder="host.<?= $view->e(explode(',', $approved)[0] ?? 'example.com') ?>" required>
+            </div>
+            <div>
+                <label for="ddns_password"><?= $view->e($view->t('ddns.password')) ?></label>
+                <input id="ddns_password" type="password" name="ddns_password" minlength="8" autocomplete="new-password" required>
+                <p class="muted small"><?= $view->e($view->t('ddns.password_help')) ?></p>
+            </div>
+            <div>
+                <label for="record_type"><?= $view->e($view->t('ddns.record_type')) ?></label>
+                <select id="record_type" name="record_type"><option value="A">A (IPv4)</option><option value="AAAA">AAAA (IPv6)</option></select>
+            </div>
+            <div>
+                <label for="initial_ip"><?= $view->e($view->t('ddns.initial_ip')) ?></label>
+                <input id="initial_ip" name="initial_ip" value="<?= $view->e(filter_var($clientIp, FILTER_VALIDATE_IP) ? $clientIp : '') ?>" required>
+            </div>
+            <div>
+                <label for="ttl"><?= $view->e($view->t('ddns.ttl')) ?></label>
+                <input id="ttl" type="number" name="ttl" min="30" max="86400" value="300" required>
+            </div>
+            <div>
+                <label for="description"><?= $view->e($view->t('ddns.description')) ?></label>
+                <input id="description" name="description" maxlength="255">
+            </div>
+            <div class="form-actions">
+                <button type="submit" name="add_ddns" value="1" class="btn btn-primary"><?= $view->e($view->t('ddns.add')) ?></button>
+            </div>
+        </form>
+        <p class="muted small"><?= $view->e($view->t('aws.approved_fqdn')) ?>: <span class="mono"><?= $view->e($approved) ?></span></p>
+    <?php endif; ?>
+</section>
 
-        th.sortable:hover {
-            background-color: #f0f0f0;
-        }
 
-        th.sortable::after {
-            content: '↕';
-            position: absolute;
-            right: 8px;
-            opacity: 0.3;
-        }
+<section class="card">
+    <div class="card-header">
+        <h2><?= $view->e($view->t('ddns.entries')) ?> <span class="muted">(<?= $view->e($view->translator()->formatNumber($totalCount)) ?>)</span></h2>
+        <form method="get" action="manage_ddns.php" class="filter-bar">
+            <input type="search" name="search" value="<?= $view->e($search) ?>" placeholder="<?= $view->e($view->t('common.search')) ?>" aria-label="<?= $view->e($view->t('common.search')) ?>">
+            <button type="submit" class="btn btn-sm"><?= $view->e($view->t('common.filter')) ?></button>
+            <?php if ($filter === 'silent'): ?><a class="btn btn-sm btn-ghost" href="manage_ddns.php"><?= $view->e($view->t('common.reset')) ?></a><?php endif; ?>
+        </form>
+    </div>
+    <?php if ($filter === 'silent'): ?><p class="muted"><?= $view->e($view->t('ddns.silent_filter', ['hours' => $silentHours])) ?></p><?php endif; ?>
+    <?php if ($rows === []): ?>
+        <?php $view->emptyState($view->t('ddns.no_entries'), $view->t('ddns.no_entries_help')); ?>
+    <?php else: ?>
+        <div class="table-responsive">
+            <table id="ddns-table">
+                <thead>
+                    <tr>
+                        <th class="sortable" data-type="string"><?= $view->e($view->t('ddns.fqdn')) ?></th>
+                        <th><?= $view->e($view->t('ddns.record_type')) ?></th>
+                        <th><?= $view->e($view->t('common.status')) ?></th>
+                        <th class="sortable" data-type="string"><?= $view->e($view->t('ddns.last_ip')) ?></th>
+                        <th class="sortable" data-type="number"><?= $view->e($view->t('ddns.ttl')) ?></th>
+                        <th class="sortable" data-type="string"><?= $view->e($view->t('ddns.last_seen')) ?></th>
+                        <th><?= $view->e($view->t('common.actions')) ?></th>
+                        <th><?= $view->e($view->t('ddns.logs')) ?></th>
+                    </tr>
+                </thead>
+                <tbody>
+                <?php foreach ($rows as $entry): ?>
+                    <?php
+                    $lastSeen = $entry['last_seen_at'] ?? $entry['last_update'] ?? $entry['created_at'] ?? null;
+                    $isSilent = (int) $entry['enabled'] === 1 && ($lastSeen === null || $lastSeen < $silentBefore);
+                    $type = strtoupper((string) ($entry['record_type'] ?? 'A'));
+                    ?>
+                    <tr>
+                        <td><strong class="mono"><?= $view->e($entry['ddns_fqdn']) ?></strong><?php if (!empty($entry['description'])): ?><div class="muted small"><?= $view->e($entry['description']) ?></div><?php endif; ?></td>
+                        <td><?= $view->badge($type, 'info') ?></td>
+                        <td>
+                            <?= (int) $entry['enabled'] === 1 ? $view->badge($view->t('common.enabled'), 'success') : $view->badge($view->t('common.disabled'), 'neutral') ?>
+                            <?php if ($isSilent): ?> <?= $view->badge($view->t('ddns.silent'), 'warning') ?><?php endif; ?>
+                        </td>
+                        <td class="mono"><?= $view->e($entry['last_ip'] ?? $entry['last_ipv4'] ?? '—') ?></td>
+                        <td><?= $view->e((string) $entry['ttl']) ?></td>
+                        <td><?= $view->e($view->formatDate($lastSeen)) ?></td>
+                        <td>
+                            <details class="row-details">
+                                <summary class="btn btn-sm"><?= $view->e($view->t('common.manage')) ?></summary>
+                                <div class="row-details-body">
 
-        th.sortable.asc::after {
-            content: '↑';
-            opacity: 1;
-        }
-
-        th.sortable.desc::after {
-            content: '↓';
-            opacity: 1;
-        }
-    </style>
-</head>
-
-<body>
-    <div class="container">
-        <h1>Manage DDNS Entries</h1>
-
-        <?php if (isset($error)): ?>
-            <div class="alert alert-error"><?php echo htmlspecialchars($error); ?></div>
-        <?php endif; ?>
-        <?php if (isset($success)): ?>
-            <div class="alert alert-success"><?php echo htmlspecialchars($success); ?></div>
-        <?php endif; ?>
-
-        <div class="card">
-            <h2>Add New DDNS Entry</h2>
-            <form method="post">
-                <label>DDNS FQDN:</label>
-                <input type="text" name="ddns_fqdn" required
-                    placeholder="subdomain.<?php echo htmlspecialchars($approved_fqdn); ?>">
-
-                <label>DDNS Password:</label>
-                <input type="password" name="ddns_password" required>
-
-                <label>Initial IP:</label>
-                <input type="text" name="initial_ip" required value="<?php echo $_SERVER['REMOTE_ADDR']; ?>">
-
-                <label>TTL (Time to Live):</label>
-                <input type="number" name="ttl" min="1" required value="300">
-
-                <input type="submit" name="add_ddns" value="Add DDNS Entry">
-            </form>
-        </div>
-
-        <div class="card">
-            <h2>DDNS Entries</h2>
-            <div class="table-responsive">
-                <table id="ddnsTable">
-                    <thead>
-                        <tr>
-                            <th class="sortable" data-type="string">FQDN</th>
-                            <th class="sortable" data-type="string">Password</th>
-                            <th class="sortable" data-type="string">Last IPv4</th>
-                            <th class="sortable" data-type="number">TTL</th>
-                            <th class="sortable" data-type="string">Last Update</th>
-                            <th>Update IP/TTL</th>
-                            <th>Logs</th>
-                            <th>Action</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        <?php foreach ($ddns_entries as $entry): ?>
-                            <tr>
-                                <td><?php echo htmlspecialchars($entry['ddns_fqdn']); ?></td>
-                                <td><?php echo htmlspecialchars($entry['ddns_password']); ?></td>
-                                <td><?php echo htmlspecialchars($entry['last_ipv4']); ?></td>
-                                <td><?php echo htmlspecialchars($entry['ttl']); ?></td>
-                                <td><?php echo htmlspecialchars($entry['last_update']); ?></td>
-                                <td>
-                                    <form method="post" style="display:inline; max-width: none;">
-                                        <input type="hidden" name="ddns_id" value="<?php echo $entry['id']; ?>">
-                                        <div class="flex gap-2">
-                                            <input type="text" name="new_ip" placeholder="New IP" required
-                                                style="width: 120px;">
-                                            <input type="number" name="new_ttl" placeholder="TTL" min="1" required
-                                                style="width: 80px;">
-                                            <input type="submit" name="update_ip" value="Update" style="padding: 0.5rem;">
+                                    <form method="post" action="manage_ddns.php" class="action-form">
+                                        <?= $view->csrfField() ?>
+                                        <input type="hidden" name="ddns_id" value="<?= (int) $entry['id'] ?>">
+                                        <div class="inline-fields">
+                                            <input name="new_ip" value="<?= $view->e($entry['last_ip'] ?? $entry['last_ipv4'] ?? '') ?>" placeholder="<?= $view->e($view->t('ddns.new_ip')) ?>" required>
+                                            <select name="new_type"><option value="A" <?= $type === 'A' ? 'selected' : '' ?>>A</option><option value="AAAA" <?= $type === 'AAAA' ? 'selected' : '' ?>>AAAA</option></select>
+                                            <input type="number" name="new_ttl" min="30" max="86400" value="<?= (int) $entry['ttl'] ?>" required>
+                                        </div>
+                                        <input name="description" value="<?= $view->e($entry['description'] ?? '') ?>" maxlength="255" placeholder="<?= $view->e($view->t('ddns.description')) ?>">
+                                        <button type="submit" name="update_entry" value="1" class="btn btn-sm btn-primary"><?= $view->e($view->t('common.update')) ?></button>
+                                    </form>
+                                    <form method="post" action="manage_ddns.php" class="action-form">
+                                        <?= $view->csrfField() ?>
+                                        <input type="hidden" name="ddns_id" value="<?= (int) $entry['id'] ?>">
+                                        <input type="hidden" name="enabled" value="<?= (int) $entry['enabled'] === 1 ? '0' : '1' ?>">
+                                        <button type="submit" name="toggle_entry" value="1" class="btn btn-sm"><?= $view->e((int) $entry['enabled'] === 1 ? $view->t('common.disable') : $view->t('common.enable')) ?></button>
+                                    </form>
+                                    <form method="post" action="manage_ddns.php" class="action-form">
+                                        <?= $view->csrfField() ?>
+                                        <input type="hidden" name="ddns_id" value="<?= (int) $entry['id'] ?>">
+                                        <div class="inline-fields">
+                                            <input type="password" name="new_password" minlength="8" autocomplete="new-password" placeholder="<?= $view->e($view->t('ddns.new_password')) ?>" required>
+                                            <button type="submit" name="reset_password" value="1" class="btn btn-sm"><?= $view->e($view->t('ddns.reset_password')) ?></button>
                                         </div>
                                     </form>
-                                </td>
-                                <td>
-                                    <a href="view_logs.php?ddns_id=<?php echo $entry['id']; ?>" class="btn"
-                                        style="padding: 0.25rem 0.5rem; font-size: 0.875rem;">Logs</a>
-                                </td>
-                                <td>
-                                    <a href="manage_ddns.php?delete=<?php echo $entry['id']; ?>"
-                                        onclick="return confirm('Are you sure you want to delete this DDNS entry?');"
-                                        class="btn btn-danger"
-                                        style="padding: 0.25rem 0.5rem; font-size: 0.875rem;">Delete</a>
-                                </td>
-                            </tr>
-                        <?php endforeach; ?>
-                    </tbody>
-                </table>
-            </div>
+                                    <form method="post" action="manage_ddns.php" class="action-form" data-confirm="<?= $view->e($view->t('ddns.delete_confirm')) ?>">
+                                        <?= $view->csrfField() ?>
+                                        <input type="hidden" name="ddns_id" value="<?= (int) $entry['id'] ?>">
+                                        <button type="submit" name="delete_entry" value="1" class="btn btn-sm btn-danger"><?= $view->e($view->t('common.delete')) ?></button>
+                                    </form>
+                                </div>
+                            </details>
+                        </td>
+                        <td><a class="btn btn-sm" href="view_logs.php?ddns_id=<?= (int) $entry['id'] ?>"><?= $view->e($view->t('ddns.logs')) ?></a></td>
+                    </tr>
+                <?php endforeach; ?>
+                </tbody>
+            </table>
         </div>
-
-        <p><a href="dashboard.php">Back to Dashboard</a></p>
-    </div>
-</body>
-
-</html>
+    <?php endif; ?>
+</section>
+</main>
+<?php $view->footer(); ?>

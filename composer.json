@@ -1,10 +1,28 @@
 {
+    "name": "ivancarlosti/domainsolutions",
+    "description": "DDNS, DNS and domain portfolio operations for AWS Route 53.",
+    "type": "project",
+    "license": "MIT",
     "require": {
         "php": "^8.5",
-        "aws/aws-sdk-php": "^3.0"
+        "aws/aws-sdk-php": "^3.0",
+        "phpmailer/phpmailer": "^6.9"
+    },
+    "autoload": {
+        "psr-4": {
+            "DomainSolutions\\": "src/"
+        },
+        "classmap": [
+            "migrations/"
+        ]
     },
     "scripts": {
-        "lint": "find public dbconfig.php -name '*.php' -print0 | xargs -0 -n1 php -l",
-        "test": "php tests/sso_helpers_test.php"
+        "lint": "find public src bin migrations tests dbconfig.php -name '*.php' -print0 | xargs -0 -n1 php -l",
+        "test": "php tests/run.php",
+        "test:integration": "php tests/integration.php"
+    },
+    "config": {
+        "sort-packages": true,
+        "optimize-autoloader": true
     }
 }

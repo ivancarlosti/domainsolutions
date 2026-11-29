@@ -1,0 +1,72 @@
+# Testing
+
+## Lint
+
+```bash
+composer lint
+```
+
+Runs `php -l` over `public/`, `src/`, `bin/`, `migrations/`, `tests/` and
+`dbconfig.php`.
+
+## Unit tests
+
+```bash
+composer test
+```
+
+`tests/run.php` covers:
+
+* approved FQDN exact/wildcard matching and hostname normalization
+* domain status normalization, including prohibited-status locks and expiry
+* secret encryption round-trip and masking
+* locale completeness, placeholder parity, negotiation and RTL direction
+* ENOM, OpenSRS, OpenProvider and 101Domain adapters against fixtures
+* the existing SSO helper suite
+
+Fixtures live in `tests/fixtures/`. The tests use a fake HTTP client, so they do
+not contact registrars and do not need credentials.
+
+The test process sets `APP_SECRET` and fake provider credentials before loading
+`dbconfig.php`.
+
+## Integration tests
+
+```bash
+docker compose -f docker/docker-compose.test.yml run --rm app
+```
+
+The compose file builds the production image, starts MariaDB 11.4, mounts the
+repository and runs `tests/integration.php`. It covers:
+
+* migration/schema creation
+* encrypted AWS secret at rest and round-trip through the repository
+* DDNS password hashing, logs and counts
+* registrar upsert/soft-delete
+* alert engine deduplication, delivery, no-repeat and resolve
+* settings secret round-trip
+
+The integration database is disposable; destroy it with:
+
+```bash
+docker compose -f docker/docker-compose.test.yml down -v
+```
+
+## CI expectations
+
+Every pull request should pass lint, unit tests, integration tests and the
+existing CodeQL/Dependabot checks. Keep fixtures and locale catalogs updated when
+adding a provider or a UI string.
+
+## Manual smoke test
+
+1. `docker compose up -d`.
+2. Open `/setup.php?token=...` and create an administrator.
+3. Configure AWS credentials and test the connection.
+4. Create an `A` DDNS entry and call `update.php` with the entry password.
+5. Create an `AAAA` entry and verify an IPv6 update.
+6. Configure a registrar and run a sync.
+7. Configure SMTP and send a test e-mail.
+8. Run alerts in preview, then for real.
+9. Switch language to Arabic and verify the RTL layout.
+10. Switch theme between system/light/dark.

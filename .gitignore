@@ -1,2 +1,8 @@
-# Real environment file with secrets. docker/ itself stays tracked.
+# Real environment files with secrets. docker/ itself stays tracked.
+.env
 docker/.env
+
+# Local dependencies and runtime state
+/vendor/
+/var/
+*.log

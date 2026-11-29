@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE OPS_envelope SYSTEM "ops.dtd">
+<OPS_envelope>
+  <header><version>0.9</version></header>
+  <body>
+    <data_block>
+      <dt_assoc>
+        <item key="response"><dt_assoc><item key="stat">ok</item></dt_assoc></item>
+        <item key="attributes">
+          <dt_assoc>
+            <item key="page">1</item>
+            <item key="domains">
+              <dt_array>
+                <item key="0">
+                  <dt_assoc>
+                    <item key="domain">gamma.example</item>
+                    <item key="domain_id">201</item>
+                    <item key="expiredate">2027-06-15</item>
+                    <item key="status">Active</item>
+                    <item key="auto_renew">1</item>
+                    <item key="lock">0</item>
+                    <item key="nameservers">
+                      <dt_array>
+                        <item key="0">ns1.example</item>
+                        <item key="1">ns2.example</item>
+                      </dt_array>
+                    </item>
+                  </dt_assoc>
+                </item>
+              </dt_array>
+            </item>
+          </dt_assoc>
+        </item>
+      </dt_assoc>
+    </data_block>
+  </body>
+</OPS_envelope>

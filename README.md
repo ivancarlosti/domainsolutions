@@ -1,5 +1,12 @@
-# DDNS on Route53
-Router friendly client to update AWS Route53 entries for Dynamic DNS funtionality
+# Domain Solutions
+
+DDNS, AWS Route 53 records, registrar domain portfolios and renewal alerts in one
+console.
+
+Domain Solutions replaces the previous DDNS-only interface with a multi-module
+operations console. It keeps the router-friendly DDNS endpoint, adds a unified
+registrar pool, and makes expiry and silent-client alerts configurable from the
+browser.
 
 <!-- buttons -->
 [![Stars](https://img.shields.io/github/stars/ivancarlosti/domainsolutions?label=⭐%20Stars&color=gold&style=flat)](https://github.com/ivancarlosti/domainsolutions/stargazers)
@@ -14,64 +21,150 @@ Router friendly client to update AWS Route53 entries for Dynamic DNS funtionalit
 [![Code of Conduct](https://img.shields.io/badge/Code%20of%20Conduct-2.1-4baaaa)](https://github.com/ivancarlosti/domainsolutions?tab=coc-ov-file)
 <!-- endbuttons -->
 
-## Screenshots
+## Modules
 
-Captured from a demo instance running PHP 8.5 with sample data.
-
-| Login (Keycloak SSO) | Setup wizard |
+| Module | What it does |
 | --- | --- |
-| ![Login screen with the Login with SSO button](docs/screenshots/01-login.png) | ![Setup wizard to create the first admin user](docs/screenshots/02-setup-wizard.png) |
+| Dashboard | DDNS health, domain renewals, active alerts and provider status |
+| DDNS | IPv4/IPv6 hostnames, hashed client credentials, TTL, enable/disable, logs |
+| AWS credentials | Encrypted Route 53 credentials, approved FQDN patterns, connection test |
+| Registrars | Unified ENOM, OpenSRS, OpenProvider and 101Domain domain pool |
+| Alerts | SMTP-configurable domain expiry and silent-client notifications |
+| Users | Local password and Keycloak SSO accounts |
+| Settings | Defaults, alert rules, SMTP, runtime health |
+| Logs | DDNS audit trail with pagination |
 
-| Dashboard | Manage DDNS Entries |
-| --- | --- |
-| ![Dashboard with the DDNS update cURL command](docs/screenshots/03-dashboard.png) | ![Manage DDNS entries with add, update and delete actions](docs/screenshots/04-manage-ddns.png) |
+The interface is available in English, Brazilian Portuguese, Spanish, French,
+Simplified Chinese, Hindi and Arabic (RTL), with light, dark and system themes.
 
-| Manage AWS Credentials | Manage Users |
-| --- | --- |
-| ![Manage AWS credentials form](docs/screenshots/05-manage-aws.png) | ![Manage users list with SSO and password auth types](docs/screenshots/06-manage-users.png) |
+## Requirements
 
-| View All Logs |
-| --- |
-| ![All DDNS logs with pagination](docs/screenshots/07-view-logs.png) |
+* Docker Compose
+* PHP 8.5 (bundled in the image) with mysqli, mbstring and curl
+* MySQL 8 / MariaDB 11
+* An AWS Route 53 hosted zone for DDNS
+* Optional: Keycloak for SSO
+* Optional: ENOM, OpenSRS, OpenProvider or 101Domain reseller credentials
 
-## Requirement:
+## Quick start
 
-* [Docker Compose](https://docs.docker.com/engine/install/)
-* PHP 8.5 (bundled in the Docker image)
-* Domain zone on AWS Route 53
-* MySQL/MariaDB
-* Keycloak for SSO
-
-## Hosting instructions (Docker Compose with PHP + nginx + mysqli):
-
-* Download `/docker` files on your server, example:
-```
+```bash
+mkdir domainsolutions && cd domainsolutions
 curl -o .env.example https://raw.githubusercontent.com/ivancarlosti/ddnsonroute53/main/docker/.env.example
 curl -o docker-compose.yml https://raw.githubusercontent.com/ivancarlosti/ddnsonroute53/main/docker/docker-compose.yml
 cp .env.example .env
 ```
-* Edit both `.env`, `docker-compose.yml` files
-  * `.env.example` is the fully commented template; your real values (and secrets) belong in `.env`, which is not tracked by git
-  * This Docker Compose contains only PHP + nginx + mysqli as webserver, you can use a reverse proxy for SSL, default exposed port is `5666`, an external MySQL/MariaDB is required
-* Start Docker Compose, example:
-```
+
+Edit `.env` and set at least:
+
+* `APP_SECRET` - `openssl rand -hex 32`
+* `SETUP_TOKEN` - a long random value
+* `DB_*`
+* `KEYCLOAK_*` if SSO is used
+
+Then start the stack:
+
+```bash
 docker compose pull && docker compose up -d
 ```
 
-## Service setup:
+Open `/setup.php?token=YOUR_SETUP_TOKEN` to create the first administrator, then
+sign in at `/index.php`.
 
-* Run `setup.php` on browser to set username and password
-* Run `index.php` on browser to login
-  * If Keycloak authenticates an account that is not authorized, use `Sign out of SSO and try another account` to end the Keycloak session and log in with a different user
-* Access `Manage AWS Credentials` menu and fill required fields
-* Access `Manage DDNS Entries` to add, edit and delete DDNS entries
-* (optional) Access `Manage Users` to create new users, add/edit reCAPTCHA keys
-* (optional) Set `RESTRICT_USERS` in `.env` to allow only specific e-mails and/or domains to use SSO — see [docs/configuration.md](docs/configuration.md)
-* (optional) Access `View All Logs` to check last 30 days of entries created and/or updated
+The default published port is `5666`. Put a reverse proxy in front of it for TLS
+and set `APP_URL` to the public HTTPS URL.
 
-IAM required policy, remember to update `YOURZONEID` value to related domain zone ID and `subdomain.example.com.` to your domain or subdomain for service usage:
+## Security defaults
 
+* DDNS passwords are hashed with `password_hash`; legacy plaintext passwords are
+  migrated on upgrade.
+* AWS secret keys and the SMTP password are encrypted with `APP_SECRET`
+  (`sodium_crypto_secretbox`) and masked in the UI.
+* CSRF tokens protect every state-changing form; logout is POST-only.
+* Login and DDNS authentication failures are rate-limited.
+* Setup requires `SETUP_TOKEN`; setup locks itself after the first account.
+* Sessions use HttpOnly, SameSite=Lax cookies and idle expiry.
+* Responses include CSP, HSTS (over HTTPS), `nosniff`, frame denial and a strict
+  referrer policy.
+* Unknown DDNS hostnames and bad credentials return the same response.
+
+See [docs/security.md](docs/security.md) for deployment hardening.
+
+## DDNS endpoint
+
+```text
+https://[FQDN]:[PASSWORD]@domains.example.com/update.php?hostname=[FQDN]&myip=[IP]
 ```
+
+Supported responses: `good`, `nochg`, `badauth`, `notfqdn`, `dnserror`, `abuse`.
+
+* `A` records accept IPv4; `AAAA` records accept IPv6.
+* `hostname` must match an approved exact FQDN or a `*.example.com` wildcard.
+* A repeated IP still updates `last_seen_at`, so silent-client alerts remain
+  accurate.
+* Missing/changed IPs update Route 53 with the configured TTL.
+
+See [docs/ddns.md](docs/ddns.md) and [docs/api.md](docs/api.md).
+
+## Registrars
+
+| Provider | List | Expiry | Auto-renew | Lock | Nameservers | Notes |
+| --- | --- | --- | --- | --- | --- | --- |
+| ENOM | Yes | Yes | - | - | - | fields depend on reseller response |
+| OpenSRS | Yes | Yes | Yes | Yes | Yes | only returned fields are shown |
+| OpenProvider | Yes | Yes | Yes | Yes | Yes | full capability set |
+| 101Domain | Yes | Yes | Yes | Derived | Yes | **beta** |
+
+Fields a provider does not return are displayed as `—`; they are never guessed.
+A sync upserts domains, tracks `last_seen_at`, and soft-deletes missing domains
+only after a fully successful response.
+
+See [docs/registrars.md](docs/registrars.md).
+
+## Scheduled jobs
+
+```cron
+*/15 * * * * docker exec domainsolutions php /var/www/html/bin/registrars-sync.php
+*/15 * * * * docker exec domainsolutions php /var/www/html/bin/domain-alerts.php
+15 3 * * *   docker exec domainsolutions php /var/www/html/bin/maintenance.php
+```
+
+`bin/registrars-sync.php` accepts `--provider=openprovider`.
+`bin/domain-alerts.php` accepts `--dry-run` and `--test=you@example.com`.
+
+The same actions are available in the Registrars, Alerts and Settings pages.
+
+## Development
+
+```bash
+composer install
+composer lint
+composer test
+
+# Integration tests with MariaDB
+docker compose -f docker/docker-compose.test.yml run --rm app
+```
+
+See [docs/testing.md](docs/testing.md) for details.
+
+## Documentation
+
+* [Configuration](docs/configuration.md)
+* [Setup and SSO](docs/setup.md)
+* [DDNS](docs/ddns.md)
+* [Registrars](docs/registrars.md)
+* [Alerts](docs/alerts.md)
+* [Security](docs/security.md)
+* [HTTP API](docs/api.md)
+* [Migrations](docs/migrations.md)
+* [Internationalization and themes](docs/i18n-theme.md)
+* [Testing](docs/testing.md)
+
+## Route 53 IAM policy
+
+Replace `YOURZONEID` and `subdomain.example.com.` with your values.
+
+```json
 {
   "Version": "2012-10-17",
   "Statement": [
@@ -99,32 +192,27 @@ IAM required policy, remember to update `YOURZONEID` value to related domain zon
 }
 ```
 
-## DDNS cURL update format:
+## DDNS client examples
 
-To simplify the process, `[FQDN]` is also used as login for basic auth purposes.
+TP-Link Omada custom update URL:
 
-Example: `https://[FQDN]:[PASSWORD]@subdomain.example.com/update.php?hostname=[FQDN]&myip=[IP]`
+```text
+https://[USERNAME]:[PASSWORD]@subdomain.example.com/update.php?hostname=[DOMAIN]&myip=[IP]
+```
 
-### Tested DDNS Custom URL:
+UniFi Cloud Gateway custom server:
 
-TP-Link Omada Update URL:
-* `https://[USERNAME]:[PASSWORD]@subdomain.example.com/update.php?hostname=[DOMAIN]&myip=[IP]`
+```text
+subdomain.example.com/update.php?hostname=%h&myip=%i
+```
 
-Unifi Cloud Gateway custom server:
-* `subdomain.example.com/update.php?hostname=%h&myip=%i`
+The DDNS username is accepted for client compatibility; authentication uses the
+per-entry DDNS password.
 
 <!-- footer -->
 ---
 
-## 🧑‍💻 Consulting and technical support
-* For personal support and queries, please submit a new issue to have it addressed.
-* For commercial related questions, please [**contact me**][ivancarlos] for consulting costs.
+## Consulting and technical support
 
-[cc]: https://docs.github.com/en/communities/setting-up-your-project-for-healthy-contributions/adding-a-code-of-conduct-to-your-project
-[contributing]: https://docs.github.com/en/articles/setting-guidelines-for-repository-contributors
-[security]: https://docs.github.com/en/code-security/getting-started/adding-a-security-policy-to-your-repository
-[support]: https://docs.github.com/en/articles/adding-support-resources-to-your-project
-[it]: https://docs.github.com/en/communities/using-templates-to-encourage-useful-issues-and-pull-requests/configuring-issue-templates-for-your-repository#configuring-the-template-chooser
-[prt]: https://docs.github.com/en/communities/using-templates-to-encourage-useful-issues-and-pull-requests/creating-a-pull-request-template-for-your-repository
-[funding]: https://docs.github.com/en/articles/displaying-a-sponsor-button-in-your-repository
-[ivancarlos]: https://ivancarlos.me
+* For personal support and questions, open an issue.
+* For commercial work, contact [Ivan Carlos](https://ivancarlos.me).

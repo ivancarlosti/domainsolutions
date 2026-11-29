@@ -1,168 +1,116 @@
 <?php
-session_start();
-if (!isset($_SESSION['loggedin']) || $_SESSION['loggedin'] !== true) {
-    header('location: index.php');
-    exit;
-}
 
-include '../dbconfig.php';
+declare(strict_types=1);
+
+require __DIR__ . '/auth.php';
 require_once __DIR__ . '/sso.php';
 
-// Fetch the logged-in user's ID and username
-$logged_in_user_id = $_SESSION['id'];
-$logged_in_username = $_SESSION['username'];
+use DomainSolutions\Auth\Session;
 
-// Handle form submission to add a new user (admin-only feature)
-if ($_SERVER['REQUEST_METHOD'] == 'POST' && isset($_POST['add_user'])) {
-    $username = $_POST['username'];
-    // Password is now optional for SSO users
-    $password = !empty($_POST['password']) ? $_POST['password'] : null;
+if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    Session::requireCsrf($_POST['csrf'] ?? null);
 
-    // Validate input
-    if (empty($username)) {
-        $error = "Username (Email) is required.";
-    } else {
-        // Check if the username is a valid email address
-        if (!filter_var($username, FILTER_VALIDATE_EMAIL)) {
-            $error = "Invalid email address.";
-        } elseif (!sso_email_allowed($username)) {
-            $error = "This email is not allowed by RESTRICT_USERS and would not be able to sign in with SSO.";
+    if (isset($_POST['add_user'])) {
+        $email = strtolower(trim((string) ($_POST['username'] ?? '')));
+        $password = (string) ($_POST['password'] ?? '');
+        if (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
+            $error = $view->t('users.invalid_email');
+        } elseif ($password !== '' && strlen($password) < 12) {
+            $error = $view->t('users.password_short');
+        } elseif (!sso_email_allowed($email)) {
+            $error = $view->t('users.not_allowed');
+        } elseif ($app->db->fetchOne('SELECT id FROM users WHERE username = ?', [$email]) !== null) {
+            $error = $view->t('users.exists');
         } else {
-            // Check if the user already exists
-            $check_sql = "SELECT id FROM users WHERE username = ?";
-            if ($check_stmt = $link->prepare($check_sql)) {
-                $check_stmt->bind_param("s", $username);
-                $check_stmt->execute();
-                $check_stmt->store_result();
+            $app->db->execute(
+                'INSERT INTO users (username, password_hash, created_at) VALUES (?, ?, ?)',
+                [
+                    $email,
+                    $password !== '' ? password_hash($password, PASSWORD_DEFAULT) : null,
+                    $app->clock->now()->format('Y-m-d H:i:s'),
+                ]
+            );
+            Session::flash('success', $view->t('users.added', ['email' => $email]));
+            header('Location: manage_users.php', true, 303);
+            exit;
+        }
+    }
 
-                if ($check_stmt->num_rows > 0) {
-                    $error = "User with this email already exists.";
-                } else {
-                    // Insert the new user
-                    $password_hash = $password ? password_hash($password, PASSWORD_DEFAULT) : null;
-                    $insert_sql = "INSERT INTO users (username, password_hash) VALUES (?, ?)";
-                    if ($insert_stmt = $link->prepare($insert_sql)) {
-                        $insert_stmt->bind_param("ss", $username, $password_hash);
-                        if ($insert_stmt->execute()) {
-                            $success = "User '$username' added successfully!";
-                        } else {
-                            $error = "Error adding user: " . $insert_stmt->error;
-                        }
-                        $insert_stmt->close();
-                    }
-                }
-                $check_stmt->close();
-            }
+    if (isset($_POST['delete_user'])) {
+        $id = (int) ($_POST['user_id'] ?? 0);
+        $total = (int) ($app->db->scalar('SELECT COUNT(*) FROM users') ?? 0);
+        if ($id === (int) $user['id']) {
+            $error = $view->t('users.cannot_delete_self');
+        } elseif ($total <= 1) {
+            $error = $view->t('users.cannot_delete_last');
+        } else {
+            $app->db->execute('DELETE FROM users WHERE id = ?', [$id]);
+            Session::flash('success', $view->t('users.deleted'));
+            header('Location: manage_users.php', true, 303);
+            exit;
         }
     }
 }
 
-// Handle user deletion (admin-only feature)
-if (isset($_GET['delete'])) {
-    $user_id = $_GET['delete'];
+$users = $app->db->fetchAll('SELECT id, username, password_hash, created_at, last_login_at FROM users ORDER BY username ASC');
 
-    // Prevent the logged-in user from deleting themselves
-    if ($user_id == $logged_in_user_id) {
-        $error = "You cannot delete your own account.";
-    } else {
-        $sql = "DELETE FROM users WHERE id = ?";
-        if ($stmt = $link->prepare($sql)) {
-            $stmt->bind_param("i", $user_id);
-            if ($stmt->execute()) {
-                $success = "User deleted successfully!";
-            } else {
-                $error = "Error deleting user: " . $stmt->error;
-            }
-            $stmt->close();
-        }
-    }
+$view->head($view->t('users.title'), 'app-page');
+$view->nav('users', $user);
+?>
+<main class="container">
+<?php
+$view->pageHeader($view->t('users.title'), $view->t('users.subtitle'));
+$view->flashes();
+if (isset($error)) {
+    $view->alert('error', $error);
 }
-
-// Fetch all users from the database
-$sql = "SELECT id, username, password_hash FROM users";
-$users = [];
-if ($result = $link->query($sql)) {
-    while ($row = $result->fetch_assoc()) {
-        $users[] = $row;
-    }
-    $result->free();
+if (trim(RESTRICT_USERS) !== '') {
+    $view->alert('info', $view->t('users.restricted', ['list' => RESTRICT_USERS]));
 }
 ?>
-<!DOCTYPE html>
-<html lang="en">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Manage Users</title>
-    <link rel="stylesheet" href="style.css">
-</head>
-<body>
-    <div class="container">
-        <h1>Manage Users</h1>
-        
-        <?php if (isset($error)): ?>
-            <div class="alert alert-error"><?php echo htmlspecialchars($error); ?></div>
-        <?php endif; ?>
-        <?php if (isset($success)): ?>
-            <div class="alert alert-success"><?php echo htmlspecialchars($success); ?></div>
-        <?php endif; ?>
 
-        <?php if (trim(RESTRICT_USERS) !== ''): ?>
-            <div class="alert alert-success">
-                SSO access is restricted by <code>RESTRICT_USERS</code> to:
-                <?php echo htmlspecialchars(RESTRICT_USERS); ?>
-            </div>
-        <?php endif; ?>
+<div class="grid-two">
+    <section class="card">
+        <div class="card-header"><h2><?= $view->e($view->t('users.add')) ?></h2></div>
+        <form method="post" action="manage_users.php" class="stack">
+            <?= $view->csrfField() ?>
+            <label for="username"><?= $view->e($view->t('common.email')) ?></label>
+            <input id="username" type="email" name="username" autocomplete="off" required>
+            <label for="password"><?= $view->e($view->t('users.password_optional')) ?></label>
+            <input id="password" type="password" name="password" minlength="12" autocomplete="new-password">
+            <p class="muted small"><?= $view->e($view->t('users.password_help')) ?></p>
+            <button type="submit" name="add_user" value="1" class="btn btn-primary"><?= $view->e($view->t('users.add')) ?></button>
+        </form>
+    </section>
 
-        <div class="card">
-            <h2>Add New User</h2>
-            <p>Add a user to allow them to login via Keycloak SSO. Password is optional and only needed if you plan to support local login (legacy).</p>
-            <form method="post">
-                <label>Email address:</label>
-                <input type="email" name="username" required placeholder="user@example.com">
-                
-                <label>Password (Optional):</label>
-                <input type="password" name="password" placeholder="Leave empty for SSO-only users">
-                
-                <input type="submit" name="add_user" value="Add User">
-            </form>
-        </div>
-
-        <div class="card">
-            <h2>User List</h2>
-            <div class="table-responsive">
+    <section class="card">
+        <div class="card-header"><h2><?= $view->e($view->t('users.list')) ?></h2></div>
+        <div class="table-responsive">
             <table>
-                <thead>
-                    <tr>
-                        <th>ID</th>
-                        <th>Email address</th>
-                        <th>Auth Type</th>
-                        <th>Action</th>
-                    </tr>
-                </thead>
+                <thead><tr><th><?= $view->e($view->t('common.email')) ?></th><th><?= $view->e($view->t('users.auth_type')) ?></th><th><?= $view->e($view->t('users.last_login')) ?></th><th><?= $view->e($view->t('common.actions')) ?></th></tr></thead>
                 <tbody>
-                    <?php foreach ($users as $user): ?>
+                <?php foreach ($users as $row): ?>
                     <tr>
-                        <td><?php echo $user['id']; ?></td>
-                        <td><?php echo htmlspecialchars($user['username']); ?></td>
+                        <td><?= $view->e($row['username']) ?><?php if ((int) $row['id'] === (int) $user['id']): ?> <span class="badge badge-info"><?= $view->e($view->t('users.current')) ?></span><?php endif; ?></td>
+                        <td><?= $row['password_hash'] !== null ? $view->badge($view->t('users.password_sso'), 'info') : $view->badge($view->t('users.sso_only'), 'neutral') ?></td>
+                        <td><?= $view->e($view->formatDate($row['last_login_at'] ?? null)) ?></td>
                         <td>
-                            <?php echo $user['password_hash'] ? 'Password + SSO' : 'SSO Only'; ?>
-                        </td>
-                        <td>
-                            <?php if ($user['id'] != $logged_in_user_id): ?>
-                                <a href="manage_users.php?delete=<?php echo $user['id']; ?>" onclick="return confirm('Are you sure you want to delete this user?');" class="btn btn-danger" style="padding: 0.25rem 0.5rem; font-size: 0.875rem;">Delete</a>
+                            <?php if ((int) $row['id'] !== (int) $user['id']): ?>
+                                <form method="post" action="manage_users.php" class="inline-form" data-confirm="<?= $view->e($view->t('users.delete_confirm')) ?>">
+                                    <?= $view->csrfField() ?>
+                                    <input type="hidden" name="user_id" value="<?= (int) $row['id'] ?>">
+                                    <button type="submit" name="delete_user" value="1" class="btn btn-sm btn-danger"><?= $view->e($view->t('common.delete')) ?></button>
+                                </form>
                             <?php else: ?>
-                                <em>Current User</em>
+                                <span class="muted small">—</span>
                             <?php endif; ?>
                         </td>
                     </tr>
-                    <?php endforeach; ?>
+                <?php endforeach; ?>
                 </tbody>
             </table>
-            </div>
         </div>
-
-        <p><a href="dashboard.php">Back to Dashboard</a></p>
-    </div>
-</body>
-</html>
+    </section>
+</div>
+</main>
+<?php $view->footer(); ?>

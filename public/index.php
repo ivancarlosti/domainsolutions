@@ -1,195 +1,223 @@
 <?php
-session_start();
 
-error_reporting(0);
-ini_set('display_errors', 0);
+declare(strict_types=1);
 
-function handleFatalError()
-{
-    $error = error_get_last();
-    if ($error !== null && in_array($error['type'], [E_ERROR, E_PARSE, E_CORE_ERROR, E_COMPILE_ERROR])) {
-        die("A fatal error occurred. Please check your configuration.");
-    }
-}
-register_shutdown_function('handleFatalError');
-
-include '../dbconfig.php';
+require __DIR__ . '/bootstrap.php';
 require_once __DIR__ . '/sso.php';
 
-if ($link === null || $link->connect_error) {
-    die("Database connection failed.");
-}
+use DomainSolutions\Auth\Session;
+use DomainSolutions\Http\CurlHttpClient;
+use DomainSolutions\I18n\Translator;
+use DomainSolutions\Security\Security;
+use DomainSolutions\ServiceFactory;
+use DomainSolutions\View\View;
 
-// Helper to check table existence
-function tableExists($link, $tableName)
-{
-    $sql = "SHOW TABLES LIKE '$tableName'";
-    $result = $link->query($sql);
-    return $result->num_rows > 0;
-}
+Session::start();
+\DomainSolutions\Auth\Preferences::handle();
 
-if (!tableExists($link, 'users')) {
-    header('Location: setup.php');
+$userCount = (int) ($app->db->scalar('SELECT COUNT(*) FROM users') ?? 0);
+if ($userCount === 0) {
+    header('Location: setup.php', true, 303);
     exit;
 }
 
-// --- Keycloak SSO Logic ---
+$ssoConfigured = KEYCLOAK_BASE_URL !== '' && KEYCLOAK_REALM !== '' && KEYCLOAK_CLIENT_ID !== ''
+    && KEYCLOAK_REDIRECT_URI !== '';
 
-// 1. Handle Logout (dashboard button and "try another account" on this page)
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['logout'])) {
+    Session::requireCsrf($_POST['csrf'] ?? null);
+    $idToken = Session::idToken();
+    Session::logout();
+    header('Location: ' . ($ssoConfigured ? keycloak_logout_url($idToken) : 'index.php'), true, 303);
+    exit;
+}
+
 if (isset($_GET['logout'])) {
-    // Keep the ID token so Keycloak can end the SSO session without showing a
-    // confirmation screen again.
-    $idToken = isset($_SESSION['id_token']) && is_string($_SESSION['id_token'])
-        ? $_SESSION['id_token']
-        : null;
-
-    $_SESSION = [];
-    if (ini_get('session.use_cookies')) {
-        $cookieParams = session_get_cookie_params();
-        setcookie(session_name(), '', [
-            'expires' => time() - 42000,
-            'path' => $cookieParams['path'],
-            'domain' => $cookieParams['domain'],
-            'secure' => $cookieParams['secure'],
-            'httponly' => $cookieParams['httponly'],
-            'samesite' => $cookieParams['samesite'] ?? 'Lax',
-        ]);
-    }
-    session_destroy();
-
-    header('Location: ' . keycloak_logout_url($idToken));
+    $idToken = Session::idToken();
+    Session::logout();
+    header('Location: ' . ($ssoConfigured ? keycloak_logout_url($idToken) : 'index.php'), true, 303);
     exit;
 }
 
-// 2. Keycloak redirected back without a code (user cancelled or IdP error)
 if (isset($_GET['error'])) {
-    $_SESSION['sso_error'] = "SSO login was cancelled or failed. Please try again.";
-    header('Location: index.php');
+    $_SESSION['sso_error'] = 'SSO login was cancelled or failed. Please try again.';
+    header('Location: index.php', true, 303);
     exit;
 }
 
-// 3. Handle OAuth Callback
 if (isset($_GET['code']) && is_string($_GET['code'])) {
-    $code = $_GET['code'];
-    $tokenUrl = KEYCLOAK_BASE_URL . "/realms/" . KEYCLOAK_REALM . "/protocol/openid-connect/token";
-
-    $data = [
-        'grant_type' => 'authorization_code',
-        'client_id' => KEYCLOAK_CLIENT_ID,
-        'client_secret' => KEYCLOAK_CLIENT_SECRET,
-        'code' => $code,
-        'redirect_uri' => KEYCLOAK_REDIRECT_URI
-    ];
-
-    $ch = curl_init();
-    curl_setopt($ch, CURLOPT_URL, $tokenUrl);
-    curl_setopt($ch, CURLOPT_POST, 1);
-    curl_setopt($ch, CURLOPT_POSTFIELDS, http_build_query($data));
-    curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
-    $response = curl_exec($ch);
-
-    $tokenData = json_decode($response, true);
-
-    if (isset($tokenData['access_token'])) {
-        // Keep the ID token so "sign out" can end the Keycloak session.
-        $_SESSION['id_token'] = isset($tokenData['id_token']) && is_string($tokenData['id_token'])
-            ? $tokenData['id_token']
-            : null;
-
-        // Get User Info
-        $userInfoUrl = KEYCLOAK_BASE_URL . "/realms/" . KEYCLOAK_REALM . "/protocol/openid-connect/userinfo";
-        $ch = curl_init();
-        curl_setopt($ch, CURLOPT_URL, $userInfoUrl);
-        curl_setopt($ch, CURLOPT_HTTPHEADER, ["Authorization: Bearer " . $tokenData['access_token']]);
-        curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
-        $userInfoResponse = curl_exec($ch);
-
-        $userInfo = json_decode($userInfoResponse, true);
-        $email = $userInfo['email'] ?? $userInfo['preferred_username'] ?? null;
-        $email = is_string($email) ? trim($email) : null;
-
-        if (!$email) {
-            $_SESSION['sso_error'] = "Could not retrieve email from identity provider.";
-        } elseif (!sso_email_allowed($email)) {
-            // Fail closed: when RESTRICT_USERS is set, accounts outside the
-            // list are denied even if they exist in the local database.
-            error_log("SSO denied by RESTRICT_USERS: {$email}");
-            $_SESSION['sso_error'] = "Access Denied: {$email} is not allowed to use SSO.";
-        } else {
-            // Check if user exists in local DB
-            $stmt = $link->prepare("SELECT id, username FROM users WHERE username = ?");
-            $stmt->bind_param("s", $email);
-            $stmt->execute();
-            $result = $stmt->get_result();
-
-            if ($result->num_rows === 1) {
-                $user = $result->fetch_assoc();
-                unset($_SESSION['sso_error']);
-                session_regenerate_id(true);
-                $_SESSION['loggedin'] = true;
-                $_SESSION['id'] = $user['id'];
-                $_SESSION['username'] = $user['username'];
-                header("Location: dashboard.php");
-                exit;
-            }
-
-            $_SESSION['sso_error'] = "Access Denied: User not found in local database.";
-            $stmt->close();
-        }
-    } else {
-        $_SESSION['sso_error'] = "Failed to authenticate with SSO.";
+    $expectedState = $_SESSION['oauth_state'] ?? null;
+    unset($_SESSION['oauth_state']);
+    $receivedState = isset($_GET['state']) && is_string($_GET['state']) ? $_GET['state'] : '';
+    if (!is_string($expectedState) || $expectedState === '' || $receivedState === '' || !hash_equals($expectedState, $receivedState)) {
+        $_SESSION['sso_error'] = 'The SSO response could not be verified. Please try again.';
+        header('Location: index.php', true, 303);
+        exit;
     }
 
-    // Back to a clean login URL: refreshing must not replay the used code.
-    header('Location: index.php');
+    $http = new CurlHttpClient(20);
+    $tokenUrl = KEYCLOAK_BASE_URL . '/realms/' . rawurlencode(KEYCLOAK_REALM) . '/protocol/openid-connect/token';
+    $tokenResponse = $http->request('POST', $tokenUrl, [
+        'form' => [
+            'grant_type' => 'authorization_code',
+            'client_id' => KEYCLOAK_CLIENT_ID,
+            'client_secret' => KEYCLOAK_CLIENT_SECRET,
+            'code' => $_GET['code'],
+            'redirect_uri' => KEYCLOAK_REDIRECT_URI,
+        ],
+        'retries' => 1,
+    ]);
+    $tokenData = $tokenResponse->json();
+
+    if (!$tokenResponse->successful() || !is_array($tokenData) || !isset($tokenData['access_token'])) {
+        $_SESSION['sso_error'] = 'Failed to authenticate with SSO.';
+        header('Location: index.php', true, 303);
+        exit;
+    }
+
+    $_SESSION['id_token'] = isset($tokenData['id_token']) && is_string($tokenData['id_token']) ? $tokenData['id_token'] : null;
+    $userInfoResponse = $http->request(
+        'GET',
+        KEYCLOAK_BASE_URL . '/realms/' . rawurlencode(KEYCLOAK_REALM) . '/protocol/openid-connect/userinfo',
+        ['headers' => ['Authorization: Bearer ' . $tokenData['access_token']], 'retries' => 1]
+    );
+    $userInfo = $userInfoResponse->json();
+    $email = is_array($userInfo) ? ($userInfo['email'] ?? $userInfo['preferred_username'] ?? null) : null;
+    $email = is_string($email) ? strtolower(trim($email)) : '';
+
+    if ($email === '') {
+        $_SESSION['sso_error'] = 'Could not retrieve an e-mail address from the identity provider.';
+    } elseif (!sso_email_allowed($email)) {
+        error_log('SSO denied by RESTRICT_USERS: ' . $email);
+        $_SESSION['sso_error'] = 'Access denied: ' . $email . ' is not allowed to use SSO.';
+    } else {
+        $user = $app->db->fetchOne('SELECT id, username FROM users WHERE username = ?', [$email]);
+        if ($user !== null) {
+            $app->db->execute('UPDATE users SET last_login_at = ?, last_login_ip = ? WHERE id = ?', [
+                $app->clock->now()->format('Y-m-d H:i:s'),
+                Security::clientIp(),
+                (int) $user['id'],
+            ]);
+            unset($_SESSION['sso_error']);
+            Session::login($user);
+            header('Location: dashboard.php', true, 303);
+            exit;
+        }
+        $_SESSION['sso_error'] = 'Access denied: this user is not registered in Domain Solutions.';
+    }
+
+    header('Location: index.php', true, 303);
     exit;
 }
 
-// 4. Render the login page (last SSO error is shown once, then cleared)
-$error = $_SESSION['sso_error'] ?? null;
+if (Session::isLoggedIn()) {
+    header('Location: dashboard.php', true, 303);
+    exit;
+}
+
+$error = null;
+$factory = new ServiceFactory($app);
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['local_login'])) {
+    Session::requireCsrf($_POST['csrf'] ?? null);
+    $email = strtolower(trim((string) ($_POST['email'] ?? '')));
+    $password = (string) ($_POST['password'] ?? '');
+    $limiter = $factory->rateLimiter();
+    if ($limiter->tooMany(Security::clientIp())) {
+        $error = 'Too many sign-in attempts. Try again later.';
+    } else {
+        $user = filter_var($email, FILTER_VALIDATE_EMAIL)
+            ? $app->db->fetchOne('SELECT id, username, password_hash FROM users WHERE username = ?', [$email])
+            : null;
+        if ($user === null || !is_string($user['password_hash'] ?? null) || !password_verify($password, (string) $user['password_hash'])) {
+            $limiter->record(Security::clientIp());
+            $error = 'Invalid e-mail address or password.';
+        } else {
+            $limiter->clear(Security::clientIp());
+            $app->db->execute('UPDATE users SET last_login_at = ?, last_login_ip = ? WHERE id = ?', [
+                $app->clock->now()->format('Y-m-d H:i:s'),
+                Security::clientIp(),
+                (int) $user['id'],
+            ]);
+            Session::login($user);
+            header('Location: dashboard.php', true, 303);
+            exit;
+        }
+    }
+}
+
+$ssoLoginUrl = null;
+$ssoLogoutUrl = null;
+if ($ssoConfigured) {
+    $state = bin2hex(random_bytes(24));
+    $_SESSION['oauth_state'] = $state;
+    $ssoLoginUrl = keycloak_login_url($state);
+    $ssoLogoutUrl = keycloak_logout_url(Session::idToken());
+}
+
+$hasLocalUsers = (int) ($app->db->scalar('SELECT COUNT(*) FROM users WHERE password_hash IS NOT NULL') ?? 0) > 0;
+$ssoError = $_SESSION['sso_error'] ?? null;
 unset($_SESSION['sso_error']);
 
-$loginUrl = keycloak_login_url();
-$logoutUrl = keycloak_logout_url(
-    isset($_SESSION['id_token']) && is_string($_SESSION['id_token']) ? $_SESSION['id_token'] : null
-);
-
+Security::sendHeaders(true);
+$view = new View($app->translator, $app->theme, '', APP_NAME, APP_VERSION);
+$view->head($view->t('login.title'), 'auth-page');
 ?>
-<!DOCTYPE html>
-<html lang="en">
-
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Login - DDNS Manager</title>
-    <link rel="stylesheet" href="style.css">
-</head>
-
-<body>
-    <div class="login-container">
-        <div class="card login-card text-center">
-            <h1>DDNS Manager</h1>
-            <p class="mb-4" style="color: #94a3b8;">Secure Access Control</p>
-
-            <?php if ($error): ?>
-                <div class="alert alert-error">
-                    <?php echo htmlspecialchars($error); ?>
+<div class="auth-shell">
+    <div class="auth-card">
+        <div class="auth-brand">
+            <img src="assets/logo.svg" alt="" width="48" height="48">
+            <div>
+                <h1><?= $view->e(APP_NAME) ?></h1>
+                <p class="muted"><?= $view->e($view->t('app.tagline')) ?></p>
+            </div>
+        </div>
+        <div class="auth-tools">
+            <details class="dropdown">
+                <summary class="btn btn-ghost btn-sm" aria-label="<?= $view->e($view->t('lang.label')) ?>"><?= $view->e(strtoupper(explode('-', $view->translator()->locale())[0])) ?></summary>
+                <div class="dropdown-menu">
+                    <?php foreach (Translator::SUPPORTED as $code => $meta): ?>
+                        <a href="<?= $view->e($view->localeUrl($code)) ?>" hreflang="<?= $view->e($code) ?>" lang="<?= $view->e($code) ?>" class="<?= $code === $view->translator()->locale() ? 'active' : '' ?>"><?= $view->e($meta['label']) ?></a>
+                    <?php endforeach; ?>
                 </div>
-                <p class="mb-4" style="color: #94a3b8;">
-                    You are still signed in to the identity provider. Sign out first to use a different account.
-                </p>
-                <a href="<?php echo htmlspecialchars($logoutUrl); ?>" class="btn btn-danger"
-                    style="width: 100%; box-sizing: border-box; margin-bottom: 0.75rem;">
-                    Sign out of SSO and try another account
-                </a>
+            </details>
+            <div class="theme-switch" role="group" aria-label="<?= $view->e($view->t('theme.label')) ?>">
+                <?php foreach (['system', 'light', 'dark'] as $option): ?>
+                    <a href="<?= $view->e($view->themeUrl($option)) ?>" class="theme-dot <?= $view->theme()->current() === $option ? 'active' : '' ?>" aria-pressed="<?= $view->theme()->current() === $option ? 'true' : 'false' ?>" title="<?= $view->e($view->t('theme.' . $option)) ?>"><span aria-hidden="true"><?= $option === 'system' ? '◐' : ($option === 'light' ? '☀' : '☾') ?></span></a>
+                <?php endforeach; ?>
+            </div>
+        </div>
+
+        <div class="auth-body">
+            <?php $view->flashes(); ?>
+            <?php if ($ssoError !== null): ?>
+                <?php $view->alert('error', (string) $ssoError); ?>
+                <p class="muted small"><?= $view->e($view->t('login.still_signed_in')) ?></p>
+                <?php if ($ssoLogoutUrl !== null): ?>
+                    <a class="btn btn-danger btn-block" href="<?= $view->e($ssoLogoutUrl) ?>"><?= $view->e($view->t('login.signout_try')) ?></a>
+                <?php endif; ?>
+            <?php endif; ?>
+            <?php if ($error !== null): ?><?php $view->alert('error', $error); ?><?php endif; ?>
+
+            <?php if ($ssoLoginUrl !== null): ?>
+                <a class="btn btn-primary btn-block" href="<?= $view->e($ssoLoginUrl) ?>"><?= $view->e($view->t('login.sso')) ?></a>
+                <?php if ($hasLocalUsers): ?><div class="divider"><span><?= $view->e($view->t('login.or_local')) ?></span></div><?php endif; ?>
             <?php endif; ?>
 
-            <a href="<?php echo htmlspecialchars($loginUrl); ?>" class="btn"
-                style="width: 100%; box-sizing: border-box;">
-                Login with SSO
-            </a>
+            <?php if ($hasLocalUsers): ?>
+                <form method="post" action="index.php" class="stack">
+                    <?= $view->csrfField() ?>
+                    <label for="email"><?= $view->e($view->t('common.email')) ?></label>
+                    <input id="email" type="email" name="email" autocomplete="username" required autofocus>
+                    <label for="password"><?= $view->e($view->t('common.password')) ?></label>
+                    <input id="password" type="password" name="password" autocomplete="current-password" required>
+                    <button type="submit" name="local_login" value="1" class="btn btn-primary btn-block"><?= $view->e($view->t('login.submit')) ?></button>
+                </form>
+            <?php elseif ($ssoLoginUrl === null): ?>
+                <?php $view->alert('warning', $view->t('login.no_method')); ?>
+            <?php endif; ?>
+
+            <p class="muted small auth-note"><?= $view->e($view->t('login.restricted_note')) ?></p>
         </div>
     </div>
-</body>
-
-</html>
+</div>
+<?php $view->footer(); ?>

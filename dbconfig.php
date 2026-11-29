@@ -1,35 +1,111 @@
 <?php
-// dbconfig.php
-define('DB_SERVER', getenv('DB_SERVER') ?: 'localhost');
-define('DB_NAME', getenv('DB_NAME') ?: 'dns');
-define('DB_USERNAME', getenv('DB_USERNAME') ?: 'dns');
-define('DB_PASSWORD', getenv('DB_PASSWORD') ?: 'password');
+/**
+ * Runtime configuration for Domain Solutions.
+ *
+ * Every value can be supplied either directly as an environment variable or
+ * through a Docker secret file by appending `_FILE` to the variable name.
+ */
 
-// Keycloak Configuration
-define('KEYCLOAK_BASE_URL', getenv('KEYCLOAK_BASE_URL') ?: 'https://keycloak.example.com/auth');
-define('KEYCLOAK_REALM', getenv('KEYCLOAK_REALM') ?: 'myrealm');
-define('KEYCLOAK_CLIENT_ID', getenv('KEYCLOAK_CLIENT_ID') ?: 'myclient');
-define('KEYCLOAK_CLIENT_SECRET', getenv('KEYCLOAK_CLIENT_SECRET') ?: 'mysecret');
-define('KEYCLOAK_REDIRECT_URI', getenv('KEYCLOAK_REDIRECT_URI') ?: 'http://localhost/index.php');
+if (!function_exists('ds_env')) {
+    function ds_env(string $key, ?string $default = null): ?string
+    {
+        $file = getenv($key . '_FILE');
+        if (is_string($file) && $file !== '') {
+            $value = @file_get_contents($file);
+            if ($value !== false) {
+                return trim($value);
+            }
+        }
 
-// Optional SSO allow-list: comma/space/semicolon separated e-mail addresses
-// and/or domains allowed to sign in through Keycloak, e.g.
-//   RESTRICT_USERS=admin@example.com,ops@example.com,example.org
-// Empty (default) = any user present in the local `users` table may sign in.
-define('RESTRICT_USERS', getenv('RESTRICT_USERS') ?: '');
+        $value = getenv($key);
+        if ($value === false || $value === '') {
+            return $default;
+        }
 
-
-// Create the connection; mysqli throws since PHP 8.1, so catch it and keep
-// $link null-safe for the guards in the calling scripts.
-$link = null;
-try {
-    $link = @new mysqli(DB_SERVER, DB_USERNAME, DB_PASSWORD, DB_NAME);
-} catch (mysqli_sql_exception $e) {
-    error_log("Database connection failed: " . $e->getMessage());
+        return $value;
+    }
 }
 
-// Optional: Add error logging if connection fails
-if ($link !== null && $link->connect_error) {
-    error_log("Database connection failed: " . $link->connect_error);
+if (!function_exists('ds_env_bool')) {
+    function ds_env_bool(string $key, bool $default = false): bool
+    {
+        $value = ds_env($key);
+        if ($value === null) {
+            return $default;
+        }
+
+        return filter_var($value, FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE) ?? $default;
+    }
 }
-?>
+
+if (!function_exists('ds_env_int')) {
+    function ds_env_int(string $key, int $default): int
+    {
+        $value = ds_env($key);
+        if ($value === null || !is_numeric($value)) {
+            return $default;
+        }
+
+        return (int) $value;
+    }
+}
+
+$manifest = @json_decode((string) @file_get_contents(__DIR__ . '/manifest.json'), true);
+$manifestVersion = is_array($manifest) && isset($manifest['version']) && is_string($manifest['version'])
+    ? $manifest['version']
+    : '8.0.0';
+
+define('APP_NAME', ds_env('APP_NAME', 'Domain Solutions'));
+define('APP_URL', rtrim((string) ds_env('APP_URL', ''), '/'));
+define('APP_VERSION', $manifestVersion);
+define('APP_TIMEZONE', ds_env('APP_TIMEZONE', 'UTC'));
+define('APP_ENV', ds_env('APP_ENV', 'production'));
+define('APP_DEBUG', ds_env_bool('APP_DEBUG', false));
+define('APP_SECRET', (string) ds_env('APP_SECRET', ''));
+
+define('DB_SERVER', ds_env('DB_SERVER', 'localhost'));
+define('DB_NAME', ds_env('DB_NAME', ''));
+define('DB_USERNAME', ds_env('DB_USERNAME', ''));
+define('DB_PASSWORD', (string) ds_env('DB_PASSWORD', ''));
+
+define('KEYCLOAK_BASE_URL', rtrim((string) ds_env('KEYCLOAK_BASE_URL', ''), '/'));
+define('KEYCLOAK_REALM', ds_env('KEYCLOAK_REALM', ''));
+define('KEYCLOAK_CLIENT_ID', ds_env('KEYCLOAK_CLIENT_ID', ''));
+define('KEYCLOAK_CLIENT_SECRET', (string) ds_env('KEYCLOAK_CLIENT_SECRET', ''));
+define('KEYCLOAK_REDIRECT_URI', ds_env('KEYCLOAK_REDIRECT_URI', ''));
+define('RESTRICT_USERS', (string) ds_env('RESTRICT_USERS', ''));
+
+define('SETUP_TOKEN', (string) ds_env('SETUP_TOKEN', ''));
+define('DS_AUTO_MIGRATE', ds_env_bool('DS_AUTO_MIGRATE', true));
+define('SESSION_COOKIE_SECURE', ds_env_bool('SESSION_COOKIE_SECURE', false));
+define('SESSION_IDLE_TIMEOUT', ds_env_int('SESSION_IDLE_TIMEOUT', 7200));
+define('TRUSTED_PROXIES', (string) ds_env('TRUSTED_PROXIES', ''));
+define('LOG_RETENTION_DAYS', ds_env_int('LOG_RETENTION_DAYS', 30));
+
+define('ENOM_UID', (string) ds_env('ENOM_UID', ''));
+define('ENOM_PW', (string) ds_env('ENOM_PW', ''));
+define('ENOM_API_URL', ds_env('ENOM_API_URL', 'https://reseller.enom.com/interface.asp'));
+define('OPENSRS_USERNAME', (string) ds_env('OPENSRS_USERNAME', ''));
+define('OPENSRS_API_KEY', (string) ds_env('OPENSRS_API_KEY', ''));
+define('OPENSRS_API_URL', ds_env('OPENSRS_API_URL', 'https://horizon.opensrs.net:55443'));
+define('OPENPROVIDER_USERNAME', (string) ds_env('OPENPROVIDER_USERNAME', ''));
+define('OPENPROVIDER_PASSWORD', (string) ds_env('OPENPROVIDER_PASSWORD', ''));
+define('OPENPROVIDER_API_URL', ds_env('OPENPROVIDER_API_URL', 'https://api.openprovider.eu'));
+define('DOMAIN101_API_TOKEN', (string) ds_env('DOMAIN101_API_TOKEN', ''));
+define('DOMAIN101_API_URL', ds_env('DOMAIN101_API_URL', 'https://api.101domain.com'));
+define('REGISTRAR_TIMEOUT', ds_env_int('REGISTRAR_TIMEOUT', 30));
+
+define('ALERTS_ENABLED', ds_env_bool('ALERTS_ENABLED', false));
+define('ALERT_TO', (string) ds_env('ALERT_TO', ''));
+define('ALERT_DOMAIN_DAYS', ds_env('ALERT_DOMAIN_DAYS', '30,14,7,3,1'));
+define('ALERT_DDNS_SILENT_HOURS', ds_env_int('ALERT_DDNS_SILENT_HOURS', 48));
+define('ALERT_REPEAT_HOURS', ds_env_int('ALERT_REPEAT_HOURS', 24));
+define('ALERT_EXPIRED_REPEAT_DAYS', ds_env_int('ALERT_EXPIRED_REPEAT_DAYS', 7));
+
+define('SMTP_HOST', (string) ds_env('SMTP_HOST', ''));
+define('SMTP_PORT', ds_env_int('SMTP_PORT', 587));
+define('SMTP_ENCRYPTION', ds_env('SMTP_ENCRYPTION', 'tls'));
+define('SMTP_USERNAME', (string) ds_env('SMTP_USERNAME', ''));
+define('SMTP_PASSWORD', (string) ds_env('SMTP_PASSWORD', ''));
+define('SMTP_FROM_EMAIL', (string) ds_env('SMTP_FROM_EMAIL', ''));
+define('SMTP_FROM_NAME', (string) ds_env('SMTP_FROM_NAME', APP_NAME));

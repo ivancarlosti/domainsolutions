@@ -1,19 +1,25 @@
 FROM php:8.5-fpm-alpine
 
-# Install Nginx and MariaDB client; install PHP extensions (mysqli) and clean up
-RUN apk add --no-cache --update nginx git unzip \
-  && docker-php-ext-install mysqli \
+# Runtime packages and build dependencies for the extensions used by the app.
+RUN apk add --no-cache --update nginx git unzip oniguruma libcurl \
+  && apk add --no-cache --virtual .build-deps $PHPIZE_DEPS oniguruma-dev curl-dev \
+  && docker-php-ext-install mysqli mbstring curl \
+  && apk del .build-deps \
   && rm -rf /var/cache/apk/* /tmp/*
 
 # Install Composer
 COPY --from=composer:latest /usr/bin/composer /usr/bin/composer
 
+WORKDIR /var/www/html
+
 # Copy only composer files first to leverage Docker cache
-COPY composer.json /var/www/html/
+COPY composer.json composer.lock ./
+# The migration classmap must exist before optimized autoload generation.
+COPY migrations/ ./migrations/
 
 # Increase timeout and install dependencies
 ENV COMPOSER_PROCESS_TIMEOUT=2000
-RUN composer install --no-dev --optimize-autoloader
+RUN composer install --no-dev --no-interaction --prefer-dist --optimize-autoloader
 
 # Copy the rest of the application code
 COPY . /var/www/html/
@@ -29,10 +35,12 @@ RUN printf '%s\n' \
   '    default_type  application/octet-stream;' \
   '' \
   '    sendfile        on;' \
+  '    server_tokens   off;' \
+  '    client_max_body_size 2m;' \
   '' \
   '    server {' \
   '        listen       80;' \
-  '        server_name  localhost;' \
+  '        server_name  _;' \
   '        root   /var/www/html/public;' \
   '' \
   '        index  index.php index.html;' \
@@ -41,9 +49,14 @@ RUN printf '%s\n' \
   '            try_files $uri $uri/ /index.php?$query_string;' \
   '        }' \
   '' \
+  '        location ~ /\.(?!well-known) {' \
+  '            deny all;' \
+  '        }' \
+  '' \
   '        location ~ \.php$ {' \
   '            include fastcgi_params;' \
   '            fastcgi_param SCRIPT_FILENAME $document_root$fastcgi_script_name;' \
+  '            fastcgi_param HTTP_X_FORWARDED_PROTO $http_x_forwarded_proto;' \
   '            fastcgi_index index.php;' \
   '            fastcgi_pass 127.0.0.1:9000;' \
   '        }' \
@@ -51,8 +64,11 @@ RUN printf '%s\n' \
   '}' \
   > /etc/nginx/nginx.conf
 
-# Make sure Nginx and PHP-FPM can access/serve project files
-RUN chown -R www-data:www-data /var/www/html
+# Harden PHP defaults and make sure nginx/php-fpm can serve project files
+RUN printf '%s\n' 'expose_php=Off' 'session.use_strict_mode=1' 'session.use_only_cookies=1' \
+  > /usr/local/etc/php/conf.d/security.ini \
+  && mkdir -p /var/www/html/var \
+  && chown -R www-data:www-data /var/www/html
 
 EXPOSE 80
 

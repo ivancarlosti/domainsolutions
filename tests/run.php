@@ -1,0 +1,203 @@
+<?php
+
+declare(strict_types=1);
+
+putenv('APP_SECRET=unit-test-secret-do-not-use-in-production');
+putenv('ENOM_UID=enom-test');
+putenv('ENOM_PW=enom-secret');
+putenv('OPENSRS_USERNAME=opensrs-test');
+putenv('OPENSRS_API_KEY=opensrs-secret');
+putenv('OPENPROVIDER_USERNAME=openprovider-test');
+putenv('OPENPROVIDER_PASSWORD=openprovider-secret');
+putenv('DOMAIN101_API_TOKEN=101-test-token');
+
+require dirname(__DIR__) . '/vendor/autoload.php';
+require_once dirname(__DIR__) . '/dbconfig.php';
+
+use DomainSolutions\Ddns\ApprovedFqdn;
+use DomainSolutions\Http\HttpClientInterface;
+use DomainSolutions\Http\HttpResponse;
+use DomainSolutions\I18n\Translator;
+use DomainSolutions\Registrar\Domain101Registrar;
+use DomainSolutions\Registrar\DomainStatus;
+use DomainSolutions\Registrar\EnomRegistrar;
+use DomainSolutions\Registrar\OpenProviderRegistrar;
+use DomainSolutions\Registrar\OpenSrsRegistrar;
+use DomainSolutions\Security\Crypto;
+
+final class FakeHttpClient implements HttpClientInterface
+{
+    /** @var list<array{0: string, 1: string, 2: array}> */
+    public array $requests = [];
+
+    /** @param list<HttpResponse> $responses */
+    public function __construct(private array $responses)
+    {
+    }
+
+    public function request(string $method, string $url, array $options = []): HttpResponse
+    {
+        $this->requests[] = [$method, $url, $options];
+
+        return array_shift($this->responses) ?? new HttpResponse(500, [], 'No fake response queued.');
+    }
+}
+
+$checks = 0;
+$failures = 0;
+
+function test(string $name, callable $callback): void
+{
+    global $checks, $failures;
+    $checks++;
+    try {
+        $callback();
+        echo "PASS  {$name}\n";
+    } catch (Throwable $e) {
+        $failures++;
+        echo "FAIL  {$name}\n      {$e->getMessage()}\n";
+    }
+}
+
+function checkSame(mixed $expected, mixed $actual, string $message = ''): void
+{
+    if ($expected !== $actual) {
+        throw new RuntimeException(
+            ($message !== '' ? $message . ': ' : '') .
+            'expected ' . var_export($expected, true) . ', got ' . var_export($actual, true)
+        );
+    }
+}
+
+function checkTrue(bool $value, string $message = 'expected true'): void
+{
+    if (!$value) {
+        throw new RuntimeException($message);
+    }
+}
+
+function fixture(string $name): string
+{
+    return (string) file_get_contents(__DIR__ . '/fixtures/' . $name);
+}
+
+test('approved FQDN exact match and wildcard', function (): void {
+    checkTrue(ApprovedFqdn::matches('host.example.com', 'host.example.com'));
+    checkTrue(ApprovedFqdn::matches('a.b.example.com', '*.example.com'));
+    checkSame(false, ApprovedFqdn::matches('example.com', '*.example.com'));
+    checkSame(false, ApprovedFqdn::matches('evil-example.com', 'example.com'));
+    checkSame('host.example.com', ApprovedFqdn::normalizeHostname(' Host.Example.COM. '));
+    checkSame(null, ApprovedFqdn::normalizeHostname('bad_host.example'));
+});
+
+test('domain status normalization and expiry override', function (): void {
+    checkSame(DomainStatus::Active, DomainStatus::fromProvider('Active'));
+    checkSame(DomainStatus::Redemption, DomainStatus::fromProvider('redemptionPeriod'));
+    checkSame(DomainStatus::Pending, DomainStatus::fromProvider('pendingDelete'));
+    checkSame(DomainStatus::Expired, DomainStatus::fromProvider('active', new DateTimeImmutable('2020-01-01')));
+    checkSame(DomainStatus::Unknown, DomainStatus::fromProvider('something-new'));
+});
+
+test('secret encryption round-trip', function (): void {
+    checkTrue(Crypto::isConfigured());
+    $encrypted = Crypto::encrypt('super-secret');
+    checkTrue(str_starts_with($encrypted, 'enc:v1:'));
+    checkSame('super-secret', Crypto::decrypt($encrypted));
+    checkSame('legacy-plain', Crypto::decrypt('legacy-plain'));
+    checkSame('••••••••cret', Crypto::mask('super-secret'));
+});
+
+test('all locales are valid and complete', function (): void {
+    $path = dirname(__DIR__) . '/locales';
+    $english = json_decode((string) file_get_contents($path . '/en-US.json'), true);
+    checkTrue(is_array($english), 'en-US.json is invalid');
+
+    foreach (array_keys(Translator::SUPPORTED) as $locale) {
+        $catalog = json_decode((string) file_get_contents($path . '/' . $locale . '.json'), true);
+        checkTrue(is_array($catalog), $locale . '.json is invalid');
+        $missing = array_diff(array_keys($english), array_keys($catalog));
+        checkSame([], array_values($missing), $locale . ' missing keys');
+        foreach ($english as $key => $value) {
+            preg_match_all('/\{([a-z_]+)\}/', (string) $value, $expected);
+            preg_match_all('/\{([a-z_]+)\}/', (string) ($catalog[$key] ?? ''), $actual);
+            sort($expected[1]);
+            sort($actual[1]);
+            checkSame($expected[1], $actual[1], $locale . ' placeholders for ' . $key);
+        }
+    }
+});
+
+test('locale negotiation and RTL direction', function (): void {
+    checkSame('ar-SA', Translator::negotiate(null, null, 'en-US', 'ar-SA,en;q=0.8'));
+    checkSame('pt-BR', Translator::negotiate('pt-BR', 'es-ES', 'en-US'));
+    checkSame('en-US', Translator::negotiate('xx-XX', 'yy-YY', 'en-US'));
+    $translator = new Translator('ar-SA', dirname(__DIR__) . '/locales');
+    checkSame('rtl', $translator->dir());
+    checkSame('ar-sa', $translator->htmlLang());
+    checkTrue($translator->t('nav.dashboard') !== 'nav.dashboard');
+});
+
+test('ENOM XML adapter', function (): void {
+    $http = new FakeHttpClient([new HttpResponse(200, [], fixture('enom_getdomains.xml'))]);
+    $registrar = new EnomRegistrar($http);
+    checkTrue($registrar->configured());
+    $domains = $registrar->fetchDomains();
+    checkSame(3, count($domains));
+    checkSame('alpha.example', $domains[0]->domain);
+    checkSame(DomainStatus::Active, $domains[0]->status);
+    checkSame(DomainStatus::Expired, $domains[1]->status);
+    checkSame('gamma.example', $domains[2]->domain);
+    checkSame('2027-09-10', $domains[2]->expiresAt?->format('Y-m-d'));
+});
+
+test('OpenSRS XML adapter', function (): void {
+    $http = new FakeHttpClient([new HttpResponse(200, [], fixture('opensrs_domains.xml'))]);
+    $registrar = new OpenSrsRegistrar($http);
+    checkTrue($registrar->configured());
+    $domains = $registrar->fetchDomains();
+    checkSame(1, count($domains));
+    checkSame('gamma.example', $domains[0]->domain);
+    checkSame(true, $domains[0]->autoRenew);
+    checkSame(false, $domains[0]->locked);
+    checkSame(['ns1.example', 'ns2.example'], $domains[0]->nameservers);
+    checkSame('2027-06-15', $domains[0]->expiresAt?->format('Y-m-d'));
+});
+
+test('OpenProvider JSON adapter', function (): void {
+    $http = new FakeHttpClient([
+        new HttpResponse(200, [], json_encode(['data' => ['token' => 'token-123']]) ?: ''),
+        new HttpResponse(200, [], fixture('openprovider_domains.json')),
+    ]);
+    $registrar = new OpenProviderRegistrar($http);
+    checkTrue($registrar->configured());
+    $domains = $registrar->fetchDomains();
+    checkSame(1, count($domains));
+    checkSame('delta.example', $domains[0]->domain);
+    checkSame(true, $domains[0]->autoRenew);
+    checkSame(false, $domains[0]->locked);
+    checkSame('2027-03-01', $domains[0]->expiresAt?->format('Y-m-d'));
+    checkSame(2, count($http->requests));
+});
+
+test('101Domain JSON adapter and derived lock state', function (): void {
+    $http = new FakeHttpClient([new HttpResponse(200, [], fixture('101domain_domains.json'))]);
+    $registrar = new Domain101Registrar($http);
+    checkTrue($registrar->configured());
+    $domains = $registrar->fetchDomains();
+    checkSame(1, count($domains));
+    checkSame('epsilon.example', $domains[0]->domain);
+    checkSame(true, $domains[0]->locked);
+    checkSame(false, $domains[0]->autoRenew);
+    checkSame(DomainStatus::Active, $domains[0]->status);
+});
+
+$ssoOutput = [];
+$ssoCode = 0;
+exec(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg(__DIR__ . '/sso_helpers_test.php') . ' 2>&1', $ssoOutput, $ssoCode);
+test('SSO helper suite', function () use ($ssoCode, $ssoOutput): void {
+    checkSame(0, $ssoCode, "sso_helpers_test.php failed:\n" . implode("\n", $ssoOutput));
+});
+
+echo "\n{$checks} checks, {$failures} failed.\n";
+exit($failures === 0 ? 0 : 1);
+

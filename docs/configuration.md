@@ -1,123 +1,120 @@
 # Configuration
 
-DDNS on Route53 is configured through environment variables. The Docker
-deployment uses `docker/.env.example` as the template:
+Domain Solutions reads bootstrap configuration from environment variables. Every
+value can also be supplied through a Docker secret by appending `_FILE` to its
+name, for example `DB_PASSWORD_FILE=/run/secrets/db_password`.
 
-```bash
-curl -o .env.example https://raw.githubusercontent.com/ivancarlosti/ddnsonroute53/main/docker/.env.example
-cp .env.example .env
-# edit .env with your real values
-```
+Copy `docker/.env.example` to `docker/.env` and keep the real file out of git.
 
-`.env` is read by `docker-compose.yml` (`env_file`) and must never be committed:
-it contains secrets and is listed in `.gitignore`.
+## Application
 
-## Environment variables
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `APP_NAME` | `Domain Solutions` | Product name in the UI and e-mails |
+| `APP_URL` | empty | Public base URL used in e-mails; auto-detected when empty |
+| `APP_TIMEZONE` | `UTC` | Display timezone; database timestamps are UTC |
+| `APP_ENV` | `production` | Informational environment label |
+| `APP_DEBUG` | `false` | Show exception details on bootstrap failures |
+| `APP_SECRET` | empty | **Required to encrypt AWS/SMTP secrets** |
+| `SETUP_TOKEN` | empty | Required before `setup.php` accepts an administrator |
+| `DS_AUTO_MIGRATE` | `true` | Run pending migrations on every application boot |
+| `SESSION_COOKIE_SECURE` | `false` | Force Secure session cookies |
+| `SESSION_IDLE_TIMEOUT` | `7200` | Session idle timeout in seconds |
+| `TRUSTED_PROXIES` | empty | Comma-separated proxy IPs allowed to send forwarded headers |
+| `LOG_RETENTION_DAYS` | `30` | Default DDNS log retention for maintenance |
 
-| Variable | Default (in code) | Required | Description |
-| --- | --- | --- | --- |
-| `DB_SERVER` | `localhost` | Yes | MySQL/MariaDB host. Use `host.docker.internal` when the database runs on the Docker host. |
-| `DB_NAME` | `dns` | Yes | Database that holds the application tables. |
-| `DB_USERNAME` | `dns` | Yes | Database user. Needs `CREATE`, `SELECT`, `INSERT`, `UPDATE`, `DELETE` and `ALTER` (the setup wizard creates the tables and a stored procedure). |
-| `DB_PASSWORD` | `password` | Yes | Password of the database user. |
-| `KEYCLOAK_BASE_URL` | `https://keycloak.example.com/auth` | Yes | Keycloak base URL without `/realms/...`. Legacy servers usually end with `/auth`. |
-| `KEYCLOAK_REALM` | `myrealm` | Yes | Realm that contains the OIDC client. |
-| `KEYCLOAK_CLIENT_ID` | `myclient` | Yes | Client ID of the confidential OIDC client. |
-| `KEYCLOAK_CLIENT_SECRET` | `mysecret` | Yes | Client secret of that OIDC client. |
-| `KEYCLOAK_REDIRECT_URI` | `http://localhost/index.php` | Yes | Public URL of `index.php`. Registered in Keycloak as *Valid redirect URI* and *Valid post logout redirect URI*. |
-| `RESTRICT_USERS` | *(empty)* | No | Optional allow-list of e-mails/domains allowed to use SSO. Empty disables the restriction. |
+Generate `APP_SECRET` once with `openssl rand -hex 32`. Changing it makes
+previously encrypted secrets unreadable; re-enter the AWS and SMTP secrets after a
+rotation.
 
-The defaults are only fallbacks for development. Always set the database and
-Keycloak values explicitly in production.
+## Database
 
-## Keycloak client configuration
-
-In Keycloak, open the client configured in `KEYCLOAK_CLIENT_ID` and set:
-
-* **Valid redirect URIs** — the exact value of `KEYCLOAK_REDIRECT_URI`
-  (for example `https://ddnsonroute53.example.com/index.php`).
-* **Valid post logout redirect URIs** — the same value. Without it, signing out
-  of Keycloak shows an error page instead of returning to the login page.
-* **Client authentication** — enabled (confidential client), so that
-  `KEYCLOAK_CLIENT_SECRET` is required by the token endpoint.
-
-The application requests the `openid email profile` scopes and matches the
-Keycloak account against `users.username` by e-mail (falling back to
-`preferred_username` when the `email` claim is absent).
-
-## SSO access restriction (`RESTRICT_USERS`)
-
-`RESTRICT_USERS` is optional. When it is empty (default), any account that
-exists in the local `users` table can sign in with SSO.
-
-When it has a value, **every** account must match the list, even if it is
-present in the local `users` table. Accounts that do not match are denied with
-`Access Denied: <email> is not allowed to use SSO.`, and the event is written
-to the PHP error log.
-
-### Syntax
-
-Entries are separated by commas, semicolons or spaces, and matching is
-case-insensitive.
-
-| Entry | Matches |
+| Variable | Purpose |
 | --- | --- |
-| `admin@example.com` | That exact e-mail address only. |
-| `example.com` | Any address on exactly `example.com`. |
-| `@example.com` | Same as `example.com`. |
-| `*@example.com` | Same as `example.com`. |
-| `*` | Every account (same behaviour as leaving the variable empty). |
+| `DB_SERVER` | MySQL/MariaDB host |
+| `DB_NAME` | Database name |
+| `DB_USERNAME` | Database user |
+| `DB_PASSWORD` | Database password |
 
-Domain matching is exact, not a suffix match:
+The user needs DDL rights for migrations (`CREATE`, `ALTER`, `INDEX`) plus normal
+DML rights. Tables and indexes use `utf8mb4`.
 
-* `example.com` matches `user@example.com`
-* `example.com` does **not** match `user@mail.example.com`
-* `example.com` does **not** match `user@evil-example.com`
+## SSO
 
-### Examples
+| Variable | Purpose |
+| --- | --- |
+| `KEYCLOAK_BASE_URL` | Keycloak base URL, without `/realms/...` |
+| `KEYCLOAK_REALM` | Realm name |
+| `KEYCLOAK_CLIENT_ID` | Confidential OIDC client ID |
+| `KEYCLOAK_CLIENT_SECRET` | OIDC client secret |
+| `KEYCLOAK_REDIRECT_URI` | Public `index.php` URL registered in Keycloak |
+| `RESTRICT_USERS` | Optional SSO allow-list |
 
-Allow two specific addresses plus every address of one domain:
+`RESTRICT_USERS` accepts e-mails, exact domains, `@example.com`, `*@example.com`
+and `*`. Matching is case-insensitive and exact; `example.com` does not match
+`mail.example.com`.
 
-```dotenv
-RESTRICT_USERS=admin@example.com,ops@example.com,corp.example
+## Registrar providers
+
+| Variables | Provider |
+| --- | --- |
+| `ENOM_UID`, `ENOM_PW`, `ENOM_API_URL` | ENOM |
+| `OPENSRS_USERNAME`, `OPENSRS_API_KEY`, `OPENSRS_API_URL` | OpenSRS |
+| `OPENPROVIDER_USERNAME`, `OPENPROVIDER_PASSWORD`, `OPENPROVIDER_API_URL` | OpenProvider |
+| `DOMAIN101_API_TOKEN`, `DOMAIN101_API_URL` | 101Domain (beta) |
+| `REGISTRAR_TIMEOUT` | HTTP timeout for provider calls |
+
+A provider is configured only when its credential pair/token is non-empty.
+
+## Alerts and SMTP
+
+The following environment values seed the settings table on first migration:
+
+| Variable | Default |
+| --- | --- |
+| `ALERTS_ENABLED` | `false` |
+| `ALERT_TO` | empty |
+| `ALERT_DOMAIN_DAYS` | `30,14,7,3,1` |
+| `ALERT_DDNS_SILENT_HOURS` | `48` |
+| `ALERT_REPEAT_HOURS` | `24` |
+| `ALERT_EXPIRED_REPEAT_DAYS` | `7` |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_ENCRYPTION` | empty, `587`, `tls` |
+| `SMTP_USERNAME`, `SMTP_PASSWORD` | empty |
+| `SMTP_FROM_EMAIL`, `SMTP_FROM_NAME` | empty, `Domain Solutions` |
+
+After the first run, use **Settings** in the UI to change alert rules and SMTP.
+The SMTP password is encrypted with `APP_SECRET` and never rendered back.
+
+## Runtime settings
+
+These are stored in the `settings` table and editable in the UI:
+
+* default locale and theme
+* alert enablement, recipients, thresholds and repeat intervals
+* SMTP host, port, encryption, credentials, sender
+
+Registrar credentials remain environment-only.
+
+## Reverse proxy
+
+Set `TRUSTED_PROXIES` to the proxy addresses that may supply
+`X-Forwarded-For`/`X-Forwarded-Proto`. Set `APP_URL` to the public HTTPS URL and
+`SESSION_COOKIE_SECURE=true`. The image serves port 80 internally; terminate TLS
+at the proxy.
+
+## Health
+
+`GET /health.php` returns JSON with application version, PHP version, database
+status and applied migration count. It returns HTTP 503 when the database check
+fails. It does not expose secrets.
+
+## Scheduled commands
+
+```cron
+*/15 * * * * docker exec domainsolutions php /var/www/html/bin/registrars-sync.php
+*/15 * * * * docker exec domainsolutions php /var/www/html/bin/domain-alerts.php
+15 3 * * *   docker exec domainsolutions php /var/www/html/bin/maintenance.php
 ```
 
-Allow a single domain:
-
-```dotenv
-RESTRICT_USERS=@example.org
-```
-
-Mixed entries are also accepted:
-
-```dotenv
-RESTRICT_USERS=admin@example.com, example.org, *@contractors.example
-```
-
-### Behaviour summary
-
-1. Keycloak authenticates the user and returns an e-mail address.
-2. If `RESTRICT_USERS` is set and the e-mail does not match, access is denied
-   (the local `users` table is not consulted in that case).
-3. The e-mail must also exist in the local `users` table. Accounts that are
-   allow-listed but missing locally are denied with
-   `Access Denied: User not found in local database.` — add them under
-   *Manage Users* first.
-4. On success the local session is regenerated and the user is sent to the
-   dashboard.
-
-Because the check fails closed, a typo in `RESTRICT_USERS` denies every SSO
-login. The login page shows the e-mail Keycloak returned, which usually makes
-the mismatch obvious.
-
-## Signing out of Keycloak
-
-The denied login page shows **Sign out of SSO and try another account**. It
-clears the local session and calls the Keycloak logout endpoint, so the next
-login attempt asks for credentials instead of silently re-using the same
-Keycloak session. The dashboard's **Logout** button uses the same endpoint.
-
-The application sends the OIDC ID token (`id_token_hint`) collected during
-login, which lets Keycloak sign the user out without an extra confirmation
-screen. Signing out ends the Keycloak SSO session, so it also signs the user
-out of other clients that share the same realm session.
+`maintenance.php` removes old DDNS logs, stale auth failures, old alert history,
+resolved alert state and absent registrar domains. It never runs on web requests.

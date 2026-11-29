@@ -1,0 +1,119 @@
+<?php
+
+declare(strict_types=1);
+
+namespace DomainSolutions\Registrar;
+
+use DomainSolutions\Support\Logger;
+
+final class RegistrarSyncService
+{
+    public function __construct(
+        private RegistrarRepository $repository,
+        private RegistrarPool $pool,
+        private string $root
+    ) {
+    }
+
+    public function sync(string $provider): SyncResult
+    {
+        $registrar = $this->pool->get($provider);
+        if ($registrar === null) {
+            return SyncResult::failure($provider, 'Unknown registrar provider.');
+        }
+        if (!$registrar->configured()) {
+            return SyncResult::skipped($provider, 'Provider is not configured.');
+        }
+
+        $account = $registrar->account();
+        if ($this->repository->isLocked($provider, $account)) {
+            return SyncResult::skipped($provider, 'A sync for this provider is already running.');
+        }
+
+        try {
+            $lock = $this->acquireLock($provider);
+        } catch (\Throwable $e) {
+            return SyncResult::failure($provider, $this->safeMessage($e->getMessage()));
+        }
+        if ($lock === null) {
+            return SyncResult::skipped($provider, 'A sync for this provider is already running.');
+        }
+
+        $start = hrtime(true);
+        try {
+            $this->repository->markRunning($provider, $account);
+            $domains = $registrar->fetchDomains();
+            $state = $this->repository->syncState($provider, $account);
+            $previousCount = (int) ($state['last_domain_count'] ?? 0);
+            if ($domains === [] && $previousCount > 0) {
+                throw new RegistrarException('Provider returned no domains; previous data was kept.');
+            }
+
+            $unique = [];
+            foreach ($domains as $domain) {
+                $unique[strtolower($domain->domain)] = $domain;
+            }
+            $domains = array_values($unique);
+            $missingExpiry = count(array_filter($domains, static fn (RegistrarDomain $d): bool => $d->expiresAt === null));
+            $seen = array_keys($unique);
+
+            $this->repository->upsertManyAndPrune($provider, $account, $domains, $seen);
+            $duration = (int) round((hrtime(true) - $start) / 1_000_000);
+            $this->repository->markSuccess($provider, $account, count($domains), $missingExpiry, $duration);
+
+            return SyncResult::success($provider, count($domains), $missingExpiry, $duration);
+        } catch (\Throwable $e) {
+            $duration = (int) round((hrtime(true) - $start) / 1_000_000);
+            $message = $this->safeMessage($e->getMessage());
+            $this->repository->markFailure($provider, $account, $message, $duration);
+            Logger::log('error', 'Registrar sync failed', ['provider' => $provider, 'error' => $message]);
+
+            return SyncResult::failure($provider, $message, $duration);
+        } finally {
+            flock($lock, LOCK_UN);
+            fclose($lock);
+        }
+    }
+
+    /**
+     * @return list<SyncResult>
+     */
+    public function syncAll(): array
+    {
+        $results = [];
+        foreach ($this->pool->configured() as $provider => $registrar) {
+            $results[] = $this->sync($provider);
+        }
+
+        return $results;
+    }
+
+    /**
+     * @return resource|null
+     */
+    private function acquireLock(string $provider)
+    {
+        $dir = rtrim($this->root, '/') . '/var';
+        if (!is_dir($dir) && !mkdir($dir, 0775, true) && !is_dir($dir)) {
+            throw new \RuntimeException('Could not create the runtime directory.');
+        }
+        $handle = fopen($dir . '/registrar-sync-' . preg_replace('/[^a-z0-9_-]/', '', strtolower($provider)) . '.lock', 'c');
+        if ($handle === false) {
+            return null;
+        }
+        if (!flock($handle, LOCK_EX | LOCK_NB)) {
+            fclose($handle);
+            return null;
+        }
+
+        return $handle;
+    }
+
+    private function safeMessage(string $message): string
+    {
+        $message = preg_replace('#https?://\S+#', '[endpoint]', $message) ?? $message;
+        $message = preg_replace('/(password|token|api[_-]?key)\s*[=:]\s*\S+/i', '$1=[redacted]', $message) ?? $message;
+
+        return mb_substr($message, 0, 500);
+    }
+}

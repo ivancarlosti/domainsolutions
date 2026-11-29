@@ -9,3 +9,7 @@ LICENSE
 docs/
 plans/
 tests/
+vendor/
+var/
+.env
+docker/.env
