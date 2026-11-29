@@ -108,6 +108,31 @@ nothing.
 
 ## Risks
 
+## Outcome
+
+Released as v8.2.2 (`2e9bf78`, `533cc2b`) and v8.2.3 (`e2bf88b`).
+
+- CI went green on `main` for the first time since `156a911`: 13 unit checks,
+  6 integration checks, lint and the new deprecation guard.
+- Both suites were also run locally against each bump before merging:
+  `php:8.6-fpm-alpine` (PHP 8.6.0, ZTS) and PHPMailer 7.2.0, including a direct
+  `PhpMailerMailer::send()` call under `error_reporting=E_ALL` that surfaced a
+  clean SMTP connection error and no deprecation notices.
+- `@dependabot rebase` cannot be used here: Dependabot answers "I don't have any
+  knowledge about this pull request" (its state predates the repository
+  rebuild) and `maintainerCanModify` is `false`, so its branches cannot be pushed
+  to. Re-running the failed check ran against the stale merge commit captured in
+  the event payload. Closing and reopening the pull request forces GitHub to
+  recompute `refs/pull/N/merge` with the fixed `main`, which produced green runs
+  and the pull requests were squash-merged.
+- One release run failed with `! [remote rejected] v8.2.2 -> v8.2.2 (missing
+  necessary objects)` — the tag push raced the branch push made moments earlier.
+  The version bump had already landed, so `v8.2.2` was tagged manually at
+  `ac3616e`, the GitHub Release was created and `build.yml` re-run. The following
+  release (`v8.2.3`) pushed its tag normally, so this is transient GitHub
+  git-server behaviour rather than a workflow defect.
+
+
 - The integration suite now runs the code baked into the image, so `src/` edits
   require `docker compose -f docker/docker-compose.test.yml build app`. This is
   documented and makes local runs match CI, which they previously did not.
