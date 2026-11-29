@@ -11,41 +11,70 @@
 ## First installation
 
 1. Create `docker/.env` from `docker/.env.example`.
-2. Set `APP_SECRET`, `SETUP_TOKEN`, database variables and the public `APP_URL`.
-3. Start the stack:
+2. Choose `AUTH_METHOD`:
+   * `account` (default) - set `ACCOUNT_LOGIN` and `ACCOUNT_PASSWORD` (12+ chars,
+     different from the login). This is the only required credential source.
+   * `keycloak` - set every `KEYCLOAK_*` value listed in
+     [Configuration](configuration.md).
+   * `none` - only behind a trusted network or an authenticating proxy.
+3. Set `APP_SECRET`, `SETUP_TOKEN`, database variables and the public `APP_URL`.
+4. Start the stack:
    ```bash
    docker compose pull && docker compose up -d
    ```
-4. Open:
-   ```text
-   https://your-host/setup.php?token=YOUR_SETUP_TOKEN
-   ```
-5. Create the first administrator with a password of at least 12 characters.
-6. Sign in at `/index.php`.
+5. Sign in at `/index.php`.
 
-Migrations run automatically when the application boots. The setup page refuses
-to create an account when `SETUP_TOKEN` is empty or when a user already exists.
+Migrations run automatically when the application boots. The application refuses
+to start while the authentication block is invalid and lists the offending
+variables on a 503 page.
+
+`AUTH_METHOD=keycloak` additionally needs at least one account in the users table:
+
+```text
+https://your-host/setup.php?token=YOUR_SETUP_TOKEN
+```
+
+Enter the e-mail address of an existing Keycloak account. Setup is disabled once an
+account exists and refuses to run when `SETUP_TOKEN` is empty.
 
 ## Sign-in methods
 
-* **Keycloak SSO** - shown when `KEYCLOAK_BASE_URL`, `KEYCLOAK_REALM`,
-  `KEYCLOAK_CLIENT_ID` and `KEYCLOAK_REDIRECT_URI` are set.
-* **Local password** - shown when at least one user has a password hash.
+The login page renders exactly one method, selected by `AUTH_METHOD`:
+
+| `AUTH_METHOD` | Login page | Accounts |
+| --- | --- | --- |
+| `account` | e-mail + password form | one environment pair, no database row |
+| `keycloak` | "Sign in with SSO" button | rows in the users table |
+| `none` | none, `/index.php` redirects to the dashboard | not required |
+
+`account` mode compares the submitted values with `ACCOUNT_LOGIN` and
+`ACCOUNT_PASSWORD`; nothing is hashed, stored or written back. Optionally set both
+`RECAPTCHA_CLIENTID` and `RECAPTCHA_CLIENTSECRET` to require a Google reCAPTCHA v3
+check before the credentials are compared.
 
 SSO uses the authorization-code flow with a per-login `state` value and a signed
 session. The Keycloak client must allow the configured redirect URI and the same
-URI as a post-logout redirect.
+URI as a post-logout redirect. `KEYCLOAK_REDIRECT_URI` defaults to
+`<APP_URL>/index.php`.
 
-`RESTRICT_USERS` is an additional allow-list for SSO accounts. When it is set,
-an SSO address outside the list is denied even if the local user exists. Local
-password sign-in is unaffected.
+`KEYCLOAK_ACCOUNTS` is an additional allow-list for SSO accounts. When it is set,
+an SSO address outside the list is denied even if the local user exists.
+`RESTRICT_USERS` is the deprecated alias and is still read when
+`KEYCLOAK_ACCOUNTS` is empty.
+
+Sessions remember which method signed them in. Changing `AUTH_METHOD` (or
+upgrading from a release without this switch) signs existing sessions out once and
+shows "The sign-in method changed. Please sign in again."
 
 ## Adding users
 
-**Users** can add an e-mail address:
+With `AUTH_METHOD=keycloak`, **Users** records e-mail addresses that may complete
+SSO sign-in. Addresses are stored without a password; the password lives in
+Keycloak.
 
-* with a local password (12+ characters), or
-* without a password for SSO-only access.
+With `AUTH_METHOD=account` or `none` the users list is informational: the sign-in
+credentials come from `ACCOUNT_LOGIN`/`ACCOUNT_PASSWORD`, not from a row in this
+table.
 
 A user cannot delete their own account, and the last account cannot be deleted.
 
@@ -76,8 +105,11 @@ the legacy column. Existing DDNS clients continue to send the same password.
 
 * **Application unavailable** - check `DB_*`, database health and the PHP error
   log. `APP_DEBUG=true` shows the bootstrap exception.
+* **Authentication configuration is invalid** - the 503 page names the offending
+  variable (`ACCOUNT_PASSWORD` too short, `RECAPTCHA_*` half configured, missing
+  `KEYCLOAK_*`). Fix `.env` and restart.
 * **Setup locked** - `SETUP_TOKEN` is missing, or an administrator already exists.
-* **SSO denied** - check `RESTRICT_USERS`, the local user record, and the
+* **SSO denied** - check `KEYCLOAK_ACCOUNTS`, the local user record, and the
   Keycloak redirect URI.
 * **No registrar domains** - verify environment credentials and run a sync from
   **Registrars** or `bin/registrars-sync.php`.

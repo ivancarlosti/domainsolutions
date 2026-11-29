@@ -14,6 +14,7 @@ putenv('DOMAIN101_API_TOKEN=101-test-token');
 require dirname(__DIR__) . '/vendor/autoload.php';
 require_once dirname(__DIR__) . '/dbconfig.php';
 
+use DomainSolutions\Auth\Recaptcha;
 use DomainSolutions\Ddns\ApprovedFqdn;
 use DomainSolutions\Http\HttpClientInterface;
 use DomainSolutions\Http\HttpResponse;
@@ -199,11 +200,48 @@ test('101Domain JSON adapter and derived lock state', function (): void {
     checkSame(DomainStatus::Active, $domains[0]->status);
 });
 
+test('reCAPTCHA verification', function (): void {
+    $http = new FakeHttpClient([new HttpResponse(200, [], '{"success":true,"score":0.9}')]);
+    $recaptcha = new Recaptcha($http, 'secret-key', 'site-key');
+    checkSame('site-key', $recaptcha->siteKey());
+    checkTrue($recaptcha->verify('client-token', '203.0.113.9'));
+    checkSame(Recaptcha::VERIFY_URL, $http->requests[0][1]);
+    checkSame('secret-key', $http->requests[0][2]['form']['secret']);
+    checkSame('203.0.113.9', $http->requests[0][2]['form']['remoteip']);
+
+    $lowScore = new Recaptcha(
+        new FakeHttpClient([new HttpResponse(200, [], '{"success":true,"score":0.1}')]),
+        'secret-key',
+        'site-key'
+    );
+    checkSame(false, $lowScore->verify('client-token', '203.0.113.9'));
+
+    $denied = new Recaptcha(
+        new FakeHttpClient([new HttpResponse(200, [], '{"success":false}')]),
+        'secret-key',
+        'site-key'
+    );
+    checkSame(false, $denied->verify('client-token', '203.0.113.9'));
+
+    $unused = new FakeHttpClient([]);
+    checkSame(false, (new Recaptcha($unused, 'secret-key', 'site-key'))->verify('', '203.0.113.9'));
+    checkSame(0, count($unused->requests));
+
+    checkSame(null, Recaptcha::fromEnv(new FakeHttpClient([])), 'captcha must stay off without keys');
+});
+
 $ssoOutput = [];
 $ssoCode = 0;
 exec(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg(__DIR__ . '/sso_helpers_test.php') . ' 2>&1', $ssoOutput, $ssoCode);
 test('SSO helper suite', function () use ($ssoCode, $ssoOutput): void {
     checkSame(0, $ssoCode, "sso_helpers_test.php failed:\n" . implode("\n", $ssoOutput));
+});
+
+$authOutput = [];
+$authCode = 0;
+exec(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg(__DIR__ . '/auth_test.php') . ' 2>&1', $authOutput, $authCode);
+test('authentication configuration suite', function () use ($authCode, $authOutput): void {
+    checkSame(0, $authCode, "auth_test.php failed:\n" . implode("\n", $authOutput));
 });
 
 echo "\n{$checks} checks, {$failures} failed.\n";

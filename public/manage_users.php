@@ -5,6 +5,7 @@ declare(strict_types=1);
 require __DIR__ . '/auth.php';
 require_once __DIR__ . '/sso.php';
 
+use DomainSolutions\Auth\AuthConfig;
 use DomainSolutions\Auth\Session;
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
@@ -12,23 +13,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     if (isset($_POST['add_user'])) {
         $email = strtolower(trim((string) ($_POST['username'] ?? '')));
-        $password = (string) ($_POST['password'] ?? '');
         if (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
             $error = $view->t('users.invalid_email');
-        } elseif ($password !== '' && strlen($password) < 12) {
-            $error = $view->t('users.password_short');
-        } elseif (!sso_email_allowed($email)) {
+        } elseif (AuthConfig::usesKeycloak() && !sso_email_allowed($email)) {
             $error = $view->t('users.not_allowed');
         } elseif ($app->db->fetchOne('SELECT id FROM users WHERE username = ?', [$email]) !== null) {
             $error = $view->t('users.exists');
         } else {
+            // Local passwords are no longer accepted by any AUTH_METHOD; the
+            // list only registers accounts that may complete SSO sign-in.
             $app->db->execute(
-                'INSERT INTO users (username, password_hash, created_at) VALUES (?, ?, ?)',
-                [
-                    $email,
-                    $password !== '' ? password_hash($password, PASSWORD_DEFAULT) : null,
-                    $app->clock->now()->format('Y-m-d H:i:s'),
-                ]
+                'INSERT INTO users (username, password_hash, created_at) VALUES (?, NULL, ?)',
+                [$email, $app->clock->now()->format('Y-m-d H:i:s')]
             );
             Session::flash('success', $view->t('users.added', ['email' => $email]));
             header('Location: manage_users.php', true, 303);
@@ -64,8 +60,15 @@ $view->flashes();
 if (isset($error)) {
     $view->alert('error', $error);
 }
-if (trim(RESTRICT_USERS) !== '') {
-    $view->alert('info', $view->t('users.restricted', ['list' => RESTRICT_USERS]));
+if (AuthConfig::isOpen()) {
+    $view->alert('warning', $view->t('users.mode_none'));
+} elseif (AuthConfig::usesAccount()) {
+    $view->alert('info', $view->t('users.mode_account'));
+} else {
+    $view->alert('info', $view->t('users.mode_keycloak'));
+}
+if (AuthConfig::usesKeycloak() && trim(AuthConfig::accounts()) !== '') {
+    $view->alert('info', $view->t('users.restricted', ['list' => AuthConfig::accounts()]));
 }
 ?>
 
@@ -76,9 +79,6 @@ if (trim(RESTRICT_USERS) !== '') {
             <?= $view->csrfField() ?>
             <label for="username"><?= $view->e($view->t('common.email')) ?></label>
             <input id="username" type="email" name="username" autocomplete="off" required>
-            <label for="password"><?= $view->e($view->t('users.password_optional')) ?></label>
-            <input id="password" type="password" name="password" minlength="12" autocomplete="new-password">
-            <p class="muted small"><?= $view->e($view->t('users.password_help')) ?></p>
             <button type="submit" name="add_user" value="1" class="btn btn-primary"><?= $view->e($view->t('users.add')) ?></button>
         </form>
     </section>

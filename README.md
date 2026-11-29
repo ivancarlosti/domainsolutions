@@ -56,7 +56,7 @@ AWS' published sample key), never production data.
 | AWS credentials | Encrypted Route 53 credentials, approved FQDN patterns, connection test |
 | Registrars | Unified ENOM, OpenSRS, OpenProvider and 101Domain domain pool |
 | Alerts | SMTP-configurable domain expiry and silent-client notifications |
-| Users | Local password and Keycloak SSO accounts |
+| Users | Accounts allowed to sign in (SSO registry; environment credentials in `account` mode) |
 | Settings | Defaults, alert rules, SMTP, runtime health |
 | Logs | DDNS audit trail with pagination |
 
@@ -86,7 +86,10 @@ Edit `.env` and set at least:
 * `APP_SECRET` - `openssl rand -hex 32`
 * `SETUP_TOKEN` - a long random value
 * `DB_*`
-* `KEYCLOAK_*` if SSO is used
+* `AUTH_METHOD` - `account` (default), `keycloak` or `none`
+  * `account` also needs `ACCOUNT_LOGIN` and `ACCOUNT_PASSWORD` (12+ characters)
+  * `keycloak` needs `KEYCLOAK_*` and at least one row in the users table
+  * `none` opens the dashboard to anyone who can reach the port
 
 Then start the stack:
 
@@ -94,8 +97,9 @@ Then start the stack:
 docker compose pull && docker compose up -d
 ```
 
-Open `/setup.php?token=YOUR_SETUP_TOKEN` to create the first administrator, then
-sign in at `/index.php`.
+Sign in at `/index.php`. Only with `AUTH_METHOD=keycloak` you also open
+`/setup.php?token=YOUR_SETUP_TOKEN` first to register the Keycloak account that may
+sign in.
 
 The default published port is `5666`. Put a reverse proxy in front of it for TLS
 and set `APP_URL` to the public HTTPS URL.
@@ -108,7 +112,11 @@ and set `APP_URL` to the public HTTPS URL.
   (`sodium_crypto_secretbox`) and masked in the UI.
 * CSRF tokens protect every state-changing form; logout is POST-only.
 * Login and DDNS authentication failures are rate-limited.
-* Setup requires `SETUP_TOKEN`; setup locks itself after the first account.
+* `AUTH_METHOD` enables exactly one sign-in method. `account` compares the
+  environment pair with `hash_equals`, `keycloak` validates the authorization-code
+  flow, and `none` is meant for proxied deployments only (it logs a warning).
+* Setup requires `SETUP_TOKEN`; it is only used by `AUTH_METHOD=keycloak` and locks
+  itself after the first account.
 * Sessions use HttpOnly, SameSite=Lax cookies and idle expiry.
 * Responses include CSP, HSTS (over HTTPS), `nosniff`, frame denial and a strict
   referrer policy.

@@ -39,7 +39,50 @@ rotation.
 The user needs DDL rights for migrations (`CREATE`, `ALTER`, `INDEX`) plus normal
 DML rights. Tables and indexes use `utf8mb4`.
 
-## SSO
+## Authentication
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `AUTH_METHOD` | `account` | `none`, `account` or `keycloak` |
+| `ACCOUNT_LOGIN` | empty | E-mail address used by `AUTH_METHOD=account` |
+| `ACCOUNT_PASSWORD` | empty | Password used by `AUTH_METHOD=account`, 12+ characters |
+| `RECAPTCHA_CLIENTID` | empty | Google reCAPTCHA v3 site key (optional) |
+| `RECAPTCHA_CLIENTSECRET` | empty | Google reCAPTCHA v3 secret key (optional) |
+
+`AUTH_METHOD` decides which control the login page renders and nothing else:
+
+| Value | Login page | Who gets in |
+| --- | --- | --- |
+| `none` | no form; `/index.php` redirects to the dashboard | everyone who can reach the port |
+| `account` | e-mail + password form | the single `ACCOUNT_LOGIN`/`ACCOUNT_PASSWORD` pair |
+| `keycloak` | SSO button | Keycloak accounts that exist in the users table |
+
+The block is validated during bootstrap. An unusable configuration stops the
+application with a 503 page that lists every problem (CLI scripts write the same
+message to `STDERR` and exit `1`), regardless of `APP_DEBUG`. Rules:
+
+* `AUTH_METHOD` must be one of the three values above.
+* `account` requires a valid e-mail `ACCOUNT_LOGIN` and an `ACCOUNT_PASSWORD` of
+  at least 12 characters that differs from the login and is not a published
+  default (`admin123`, `changeme`, `password`, ...).
+* `RECAPTCHA_CLIENTID` and `RECAPTCHA_CLIENTSECRET` must be set together, or both
+  left empty.
+* `keycloak` requires every `KEYCLOAK_*` value listed below.
+
+`AUTH_METHOD=none` removes authentication completely. Use it only when the port is
+reachable exclusively through a trusted network or an authenticating reverse
+proxy; a warning is written to the PHP error log on every request.
+
+Credentials for `account` mode live in the environment, not in the database: no
+users row is created, no password hash is stored and `last_login_at` is not
+updated. A session is tied to the method it was created with, so switching
+`AUTH_METHOD` signs everyone out once.
+
+With both reCAPTCHA keys set, the account form verifies each attempt server-side
+(reCAPTCHA v3, score threshold `0.5`) before comparing credentials, and the
+`Content-Security-Policy` allows the Google hosts the script needs.
+
+## Keycloak SSO
 
 | Variable | Purpose |
 | --- | --- |
@@ -47,12 +90,14 @@ DML rights. Tables and indexes use `utf8mb4`.
 | `KEYCLOAK_REALM` | Realm name |
 | `KEYCLOAK_CLIENT_ID` | Confidential OIDC client ID |
 | `KEYCLOAK_CLIENT_SECRET` | OIDC client secret |
-| `KEYCLOAK_REDIRECT_URI` | Public `index.php` URL registered in Keycloak |
-| `RESTRICT_USERS` | Optional SSO allow-list |
+| `KEYCLOAK_REDIRECT_URI` | Callback URL; defaults to `<APP_URL>/index.php` |
+| `KEYCLOAK_ACCOUNTS` | Optional SSO allow-list |
 
-`RESTRICT_USERS` accepts e-mails, exact domains, `@example.com`, `*@example.com`
+`KEYCLOAK_ACCOUNTS` accepts e-mails, exact domains, `@example.com`, `*@example.com`
 and `*`. Matching is case-insensitive and exact; `example.com` does not match
-`mail.example.com`.
+`mail.example.com`. An empty value allows any account that exists in the users
+table. `RESTRICT_USERS` is the deprecated former name and is still read when
+`KEYCLOAK_ACCOUNTS` is empty.
 
 ## Registrar providers
 

@@ -26,14 +26,27 @@ services:
 
 ## Authentication and sessions
 
-* Local passwords use `password_hash` (bcrypt).
+* `AUTH_METHOD` selects exactly one sign-in method. The login page renders only
+  that method and the callbacks of the others are ignored.
+* `AUTH_METHOD=account` compares the submitted pair with `ACCOUNT_LOGIN` and
+  `ACCOUNT_PASSWORD` using `hash_equals`. No password hash is stored in the
+  database and failed attempts are rate-limited per IP.
+* Optional reCAPTCHA v3 on the account form is verified server-side before the
+  credentials are compared; both keys must be configured together.
 * Keycloak SSO uses the authorization-code flow, a per-login `state` value and
   server-side token exchange.
 * Sessions are named `DS_SESSION`, HttpOnly, SameSite=Lax and Secure when
-  `SESSION_COOKIE_SECURE=true` or HTTPS is detected.
+  `SESSION_COOKIE_SECURE=true` or HTTPS is detected. Each session records the
+  `auth_method` it was created with and is destroyed when the configured method
+  changes, so an upgrade signs stale sessions out once.
 * Idle sessions expire after `SESSION_IDLE_TIMEOUT`.
-* Logout is POST-only and protected by CSRF.
-* SSO-only accounts have a `NULL` password hash and cannot use local login.
+* Logout is POST-only and protected by CSRF; it is hidden when
+  `AUTH_METHOD=none`.
+* Only `keycloak` mode uses the users table to decide who may sign in. Those rows
+  are SSO-only accounts (`password_hash` is `NULL`); legacy hashes are never used
+  for sign-in.
+* `AUTH_METHOD=none` disables authentication entirely and logs a warning on every
+  request. Restrict access at the network or reverse-proxy layer.
 
 ## CSRF
 

@@ -48,17 +48,19 @@ function keycloak_logout_url(?string $idToken = null): string
 }
 
 /**
- * Parse a RESTRICT_USERS value into e-mail addresses and domain names.
+ * Parse a KEYCLOAK_ACCOUNTS value into e-mail addresses and domain names.
  *
  * Entries are separated by commas, semicolons or whitespace and are matched
  * case-insensitively. Accepted forms:
  *   user@example.com   full e-mail address
  *   example.com        domain (also @example.com or *@example.com)
  *   *                  allow every account, same as leaving the value empty
+ *
+ * RESTRICT_USERS is a deprecated alias kept in dbconfig.php for compatibility.
  */
 function sso_allowed_entries(?string $raw = null): array
 {
-    $raw = $raw ?? RESTRICT_USERS;
+    $raw = $raw ?? KEYCLOAK_ACCOUNTS;
     $entries = ['all' => false, 'emails' => [], 'domains' => []];
 
     foreach (preg_split('/[\s,;]+/', $raw, -1, PREG_SPLIT_NO_EMPTY) as $entry) {
@@ -90,7 +92,7 @@ function sso_allowed_entries(?string $raw = null): array
 }
 
 /**
- * Whether an SSO e-mail address is allowed by RESTRICT_USERS.
+ * Whether an SSO e-mail address is allowed by KEYCLOAK_ACCOUNTS.
  *
  * An empty value means "every account that exists in the local users table may
  * sign in". When the value is set, any account that does not match the list is
@@ -98,7 +100,7 @@ function sso_allowed_entries(?string $raw = null): array
  */
 function sso_email_allowed(string $email, ?string $raw = null): bool
 {
-    $raw = $raw ?? RESTRICT_USERS;
+    $raw = $raw ?? KEYCLOAK_ACCOUNTS;
 
     if (trim($raw) === '') {
         return true;

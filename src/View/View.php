@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace DomainSolutions\View;
 
+use DomainSolutions\Auth\AuthConfig;
 use DomainSolutions\Auth\Session;
 use DomainSolutions\I18n\Translator;
 use DomainSolutions\Security\Security;
@@ -98,11 +99,13 @@ final class View
                 </div>
                 <?php if ($user !== null): ?>
                     <span class="user-chip" title="<?= $this->e($user['username']) ?>"><?= $this->e($user['username']) ?></span>
-                    <form method="post" action="index.php" class="inline-form">
-                        <?= $this->csrfField() ?>
-                        <input type="hidden" name="logout" value="1">
-                        <button type="submit" class="btn btn-ghost btn-sm"><?= $this->e($this->t('nav.logout')) ?></button>
-                    </form>
+                    <?php if (!AuthConfig::isOpen()): ?>
+                        <form method="post" action="index.php" class="inline-form">
+                            <?= $this->csrfField() ?>
+                            <input type="hidden" name="logout" value="1">
+                            <button type="submit" class="btn btn-ghost btn-sm"><?= $this->e($this->t('nav.logout')) ?></button>
+                        </form>
+                    <?php endif; ?>
                 <?php endif; ?>
             </div>
         </header>

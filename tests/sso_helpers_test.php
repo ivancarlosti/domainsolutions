@@ -9,7 +9,9 @@ define('KEYCLOAK_REALM', 'example realm');
 define('KEYCLOAK_CLIENT_ID', 'ddnsonroute53');
 define('KEYCLOAK_CLIENT_SECRET', 'secret');
 define('KEYCLOAK_REDIRECT_URI', 'https://ddns.example.com/index.php');
-define('RESTRICT_USERS', '');
+define('KEYCLOAK_ACCOUNTS', '');
+// Deprecated alias: the helpers must read KEYCLOAK_ACCOUNTS and ignore this.
+define('RESTRICT_USERS', 'blocked.example');
 
 require __DIR__ . '/../public/sso.php';
 
@@ -31,7 +33,7 @@ function check(string $label, $actual, $expected): void
 }
 
 // Empty configuration: no restriction.
-check('empty RESTRICT_USERS allows any address', sso_email_allowed('anyone@example.com'), true);
+check('empty KEYCLOAK_ACCOUNTS allows any address', sso_email_allowed('anyone@example.com'), true);
 
 // Allow-list matching.
 check('exact e-mail matches', sso_email_allowed('admin@example.com', 'admin@example.com,ops@corp.example'), true);

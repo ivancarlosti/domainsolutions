@@ -28,6 +28,9 @@ services:
       APP_TIMEZONE: UTC
       APP_SECRET: integration-test-secret-not-for-production
       SETUP_TOKEN: integration-test-token
+      AUTH_METHOD: none
+      ACCOUNT_LOGIN: integration@example.com
+      ACCOUNT_PASSWORD: integration-test-password-1
       DS_AUTO_MIGRATE: "true"
       DB_SERVER: db
       DB_NAME: domainsolutions_test

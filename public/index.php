@@ -5,6 +5,8 @@ declare(strict_types=1);
 require __DIR__ . '/bootstrap.php';
 require_once __DIR__ . '/sso.php';
 
+use DomainSolutions\Auth\AuthConfig;
+use DomainSolutions\Auth\Recaptcha;
 use DomainSolutions\Auth\Session;
 use DomainSolutions\Http\CurlHttpClient;
 use DomainSolutions\I18n\Translator;
@@ -15,14 +17,21 @@ use DomainSolutions\View\View;
 Session::start();
 \DomainSolutions\Auth\Preferences::handle();
 
+// AUTH_METHOD=none has no credentials to collect: the dashboard is public.
+if (AuthConfig::isOpen()) {
+    header('Location: dashboard.php', true, 303);
+    exit;
+}
+
 $userCount = (int) ($app->db->scalar('SELECT COUNT(*) FROM users') ?? 0);
-if ($userCount === 0) {
+// In Keycloak mode the users table is the list of accounts allowed to sign in,
+// so an empty table means the installation was not bootstrapped yet.
+if (AuthConfig::usesKeycloak() && $userCount === 0) {
     header('Location: setup.php', true, 303);
     exit;
 }
 
-$ssoConfigured = KEYCLOAK_BASE_URL !== '' && KEYCLOAK_REALM !== '' && KEYCLOAK_CLIENT_ID !== ''
-    && KEYCLOAK_REDIRECT_URI !== '';
+$ssoConfigured = AuthConfig::usesKeycloak() && AuthConfig::keycloakConfigured();
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['logout'])) {
     Session::requireCsrf($_POST['csrf'] ?? null);
@@ -39,13 +48,13 @@ if (isset($_GET['logout'])) {
     exit;
 }
 
-if (isset($_GET['error'])) {
+if (AuthConfig::usesKeycloak() && isset($_GET['error'])) {
     $_SESSION['sso_error'] = 'SSO login was cancelled or failed. Please try again.';
     header('Location: index.php', true, 303);
     exit;
 }
 
-if (isset($_GET['code']) && is_string($_GET['code'])) {
+if (AuthConfig::usesKeycloak() && isset($_GET['code']) && is_string($_GET['code'])) {
     $expectedState = $_SESSION['oauth_state'] ?? null;
     unset($_SESSION['oauth_state']);
     $receivedState = isset($_GET['state']) && is_string($_GET['state']) ? $_GET['state'] : '';
@@ -88,7 +97,7 @@ if (isset($_GET['code']) && is_string($_GET['code'])) {
     if ($email === '') {
         $_SESSION['sso_error'] = 'Could not retrieve an e-mail address from the identity provider.';
     } elseif (!sso_email_allowed($email)) {
-        error_log('SSO denied by RESTRICT_USERS: ' . $email);
+        error_log('SSO denied by KEYCLOAK_ACCOUNTS: ' . $email);
         $_SESSION['sso_error'] = 'Access denied: ' . $email . ' is not allowed to use SSO.';
     } else {
         $user = $app->db->fetchOne('SELECT id, username FROM users WHERE username = ?', [$email]);
@@ -117,31 +126,33 @@ if (Session::isLoggedIn()) {
 
 $error = null;
 $factory = new ServiceFactory($app);
-if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['local_login'])) {
+// null when RECAPTCHA_CLIENTID/RECAPTCHA_CLIENTSECRET are not both configured.
+$recaptcha = Recaptcha::fromEnv(new CurlHttpClient(10));
+
+if (AuthConfig::usesAccount() && $_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['local_login'])) {
     Session::requireCsrf($_POST['csrf'] ?? null);
     $email = strtolower(trim((string) ($_POST['email'] ?? '')));
     $password = (string) ($_POST['password'] ?? '');
     $limiter = $factory->rateLimiter();
-    if ($limiter->tooMany(Security::clientIp())) {
+    $ip = Security::clientIp();
+    $captchaToken = isset($_POST['g-recaptcha-response']) && is_string($_POST['g-recaptcha-response'])
+        ? $_POST['g-recaptcha-response']
+        : null;
+
+    if ($limiter->tooMany($ip)) {
         $error = 'Too many sign-in attempts. Try again later.';
+    } elseif ($recaptcha !== null && !$recaptcha->verify($captchaToken, $ip)) {
+        $limiter->record($ip);
+        $error = 'The captcha check failed. Reload the page and try again.';
+    } elseif (!AuthConfig::loginMatches($email, $password)) {
+        $limiter->record($ip);
+        $error = 'Invalid e-mail address or password.';
     } else {
-        $user = filter_var($email, FILTER_VALIDATE_EMAIL)
-            ? $app->db->fetchOne('SELECT id, username, password_hash FROM users WHERE username = ?', [$email])
-            : null;
-        if ($user === null || !is_string($user['password_hash'] ?? null) || !password_verify($password, (string) $user['password_hash'])) {
-            $limiter->record(Security::clientIp());
-            $error = 'Invalid e-mail address or password.';
-        } else {
-            $limiter->clear(Security::clientIp());
-            $app->db->execute('UPDATE users SET last_login_at = ?, last_login_ip = ? WHERE id = ?', [
-                $app->clock->now()->format('Y-m-d H:i:s'),
-                Security::clientIp(),
-                (int) $user['id'],
-            ]);
-            Session::login($user);
-            header('Location: dashboard.php', true, 303);
-            exit;
-        }
+        // Environment credentials have no users row; id 0 marks that identity.
+        $limiter->clear($ip);
+        Session::login(['id' => 0, 'username' => AuthConfig::accountLogin()]);
+        header('Location: dashboard.php', true, 303);
+        exit;
     }
 }
 
@@ -154,7 +165,6 @@ if ($ssoConfigured) {
     $ssoLogoutUrl = keycloak_logout_url(Session::idToken());
 }
 
-$hasLocalUsers = (int) ($app->db->scalar('SELECT COUNT(*) FROM users WHERE password_hash IS NOT NULL') ?? 0) > 0;
 $ssoError = $_SESSION['sso_error'] ?? null;
 unset($_SESSION['sso_error']);
 
@@ -200,23 +210,46 @@ $view->head($view->t('login.title'), 'auth-page');
 
             <?php if ($ssoLoginUrl !== null): ?>
                 <a class="btn btn-primary btn-block" href="<?= $view->e($ssoLoginUrl) ?>"><?= $view->e($view->t('login.sso')) ?></a>
-                <?php if ($hasLocalUsers): ?><div class="divider"><span><?= $view->e($view->t('login.or_local')) ?></span></div><?php endif; ?>
-            <?php endif; ?>
-
-            <?php if ($hasLocalUsers): ?>
-                <form method="post" action="index.php" class="stack">
+            <?php elseif (AuthConfig::usesAccount()): ?>
+                <form method="post" action="index.php" class="stack" id="login-form">
                     <?= $view->csrfField() ?>
                     <label for="email"><?= $view->e($view->t('common.email')) ?></label>
                     <input id="email" type="email" name="email" autocomplete="username" required autofocus>
                     <label for="password"><?= $view->e($view->t('common.password')) ?></label>
                     <input id="password" type="password" name="password" autocomplete="current-password" required>
+                    <?php if ($recaptcha !== null): ?>
+                        <input type="hidden" name="g-recaptcha-response" id="recaptcha-response" value="">
+                    <?php endif; ?>
                     <button type="submit" name="local_login" value="1" class="btn btn-primary btn-block"><?= $view->e($view->t('login.submit')) ?></button>
                 </form>
-            <?php elseif ($ssoLoginUrl === null): ?>
+                <?php if ($recaptcha !== null): ?>
+                    <script src="https://www.google.com/recaptcha/api.js?render=<?= $view->e($recaptcha->siteKey()) ?>" nonce="<?= $view->e(Security::nonce()) ?>"></script>
+                    <script nonce="<?= $view->e(Security::nonce()) ?>">
+                    (function () {
+                        var form = document.getElementById('login-form');
+                        var field = document.getElementById('recaptcha-response');
+                        if (!form || !field) { return; }
+                        var siteKey = <?= json_encode($recaptcha->siteKey(), JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>;
+                        form.addEventListener('submit', function (event) {
+                            if (field.value !== '') { return; }
+                            event.preventDefault();
+                            grecaptcha.ready(function () {
+                                grecaptcha.execute(siteKey, {action: 'login'}).then(function (token) {
+                                    field.value = token;
+                                    form.submit();
+                                });
+                            });
+                        });
+                    })();
+                    </script>
+                <?php endif; ?>
+            <?php else: ?>
                 <?php $view->alert('warning', $view->t('login.no_method')); ?>
             <?php endif; ?>
 
-            <p class="muted small auth-note"><?= $view->e($view->t('login.restricted_note')) ?></p>
+            <?php if (AuthConfig::usesKeycloak()): ?>
+                <p class="muted small auth-note"><?= $view->e($view->t('login.restricted_note')) ?></p>
+            <?php endif; ?>
         </div>
     </div>
 </div>

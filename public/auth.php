@@ -7,6 +7,11 @@ require_once __DIR__ . '/bootstrap.php';
 \DomainSolutions\Auth\Session::start();
 \DomainSolutions\Auth\Preferences::handle();
 
+// AUTH_METHOD=none marks every visitor as the virtual administrator.
+if (\DomainSolutions\Auth\AuthConfig::isOpen()) {
+    \DomainSolutions\Auth\Session::loginOpen();
+}
+
 if (!\DomainSolutions\Auth\Session::isLoggedIn()) {
     header('Location: index.php', true, 303);
     exit;

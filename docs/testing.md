@@ -23,6 +23,7 @@ composer test
 * secret encryption round-trip and masking
 * locale completeness, placeholder parity, negotiation and RTL direction
 * ENOM, OpenSRS, OpenProvider and 101Domain adapters against fixtures
+* the authentication configuration matrix and the reCAPTCHA verifier
 * the existing SSO helper suite
 
 Fixtures live in `tests/fixtures/`. The tests use a fake HTTP client, so they do
@@ -31,6 +32,16 @@ not contact registrars and do not need credentials.
 The test process sets `APP_SECRET` and fake provider credentials before loading
 `dbconfig.php`.
 
+`tests/auth_test.php` runs one PHP subprocess per scenario because `AUTH_METHOD`
+and the related variables are read once as constants. It covers a valid account,
+a missing or too short password, a password equal to the login, a non-e-mail
+login, half-configured reCAPTCHA keys, missing Keycloak values, the derived
+redirect URI, `none` and an unknown method. Run it on its own with:
+
+```bash
+php tests/auth_test.php
+```
+
 ## Integration tests
 
 ```bash
@@ -38,7 +49,8 @@ docker compose -f docker/docker-compose.test.yml run --rm app
 ```
 
 The compose file builds the production image, starts MariaDB 11.4, mounts the
-repository and runs `tests/integration.php`. It covers:
+repository and runs `tests/integration.php` with `AUTH_METHOD=none`, so the suite
+never depends on real sign-in credentials. It covers:
 
 * migration/schema creation
 * encrypted AWS secret at rest and round-trip through the repository

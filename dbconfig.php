@@ -63,6 +63,20 @@ define('APP_ENV', ds_env('APP_ENV', 'production'));
 define('APP_DEBUG', ds_env_bool('APP_DEBUG', false));
 define('APP_SECRET', (string) ds_env('APP_SECRET', ''));
 
+/*
+ * Sign-in method: none | account | keycloak.
+ *
+ * `none` opens the dashboard to everyone (only behind a trusted network or an
+ * authenticating proxy), `account` compares the submitted credentials with
+ * ACCOUNT_LOGIN/ACCOUNT_PASSWORD and `keycloak` delegates to OpenID Connect.
+ * Validation happens in AuthConfig::assertValid() during bootstrap.
+ */
+define('AUTH_METHOD', strtolower(trim((string) ds_env('AUTH_METHOD', 'account'))));
+define('ACCOUNT_LOGIN', strtolower(trim((string) ds_env('ACCOUNT_LOGIN', ''))));
+define('ACCOUNT_PASSWORD', (string) ds_env('ACCOUNT_PASSWORD', ''));
+define('RECAPTCHA_CLIENTID', (string) ds_env('RECAPTCHA_CLIENTID', ''));
+define('RECAPTCHA_CLIENTSECRET', (string) ds_env('RECAPTCHA_CLIENTSECRET', ''));
+
 define('DB_SERVER', ds_env('DB_SERVER', 'localhost'));
 define('DB_NAME', ds_env('DB_NAME', ''));
 define('DB_USERNAME', ds_env('DB_USERNAME', ''));
@@ -72,8 +86,15 @@ define('KEYCLOAK_BASE_URL', rtrim((string) ds_env('KEYCLOAK_BASE_URL', ''), '/')
 define('KEYCLOAK_REALM', ds_env('KEYCLOAK_REALM', ''));
 define('KEYCLOAK_CLIENT_ID', ds_env('KEYCLOAK_CLIENT_ID', ''));
 define('KEYCLOAK_CLIENT_SECRET', (string) ds_env('KEYCLOAK_CLIENT_SECRET', ''));
-define('KEYCLOAK_REDIRECT_URI', ds_env('KEYCLOAK_REDIRECT_URI', ''));
-define('RESTRICT_USERS', (string) ds_env('RESTRICT_USERS', ''));
+// Defaults to <APP_URL>/index.php, the callback registered in Keycloak.
+define('KEYCLOAK_REDIRECT_URI', (string) ds_env(
+    'KEYCLOAK_REDIRECT_URI',
+    APP_URL !== '' ? APP_URL . '/index.php' : ''
+));
+// Canonical allow-list name. RESTRICT_USERS is the deprecated alias read when
+// KEYCLOAK_ACCOUNTS is empty, so existing deployments keep working.
+define('KEYCLOAK_ACCOUNTS', (string) ds_env('KEYCLOAK_ACCOUNTS', (string) ds_env('RESTRICT_USERS', '')));
+define('RESTRICT_USERS', KEYCLOAK_ACCOUNTS);
 
 define('SETUP_TOKEN', (string) ds_env('SETUP_TOKEN', ''));
 define('DS_AUTO_MIGRATE', ds_env_bool('DS_AUTO_MIGRATE', true));

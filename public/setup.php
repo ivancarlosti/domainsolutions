@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 require __DIR__ . '/bootstrap.php';
 
+use DomainSolutions\Auth\AuthConfig;
 use DomainSolutions\Auth\Session;
 use DomainSolutions\Security\Security;
 use DomainSolutions\View\View;
@@ -12,6 +13,12 @@ Session::start();
 \DomainSolutions\Auth\Preferences::handle();
 Security::sendHeaders(true);
 
+// Nothing to bootstrap when the dashboard is public.
+if (AuthConfig::isOpen()) {
+    header('Location: index.php', true, 303);
+    exit;
+}
+
 $userCount = (int) ($app->db->scalar('SELECT COUNT(*) FROM users') ?? 0);
 $token = isset($_GET['token']) && is_string($_GET['token'])
     ? $_GET['token']
@@ -19,36 +26,32 @@ $token = isset($_GET['token']) && is_string($_GET['token'])
 $tokenConfigured = SETUP_TOKEN !== '';
 $tokenValid = $tokenConfigured && $token !== '' && hash_equals(SETUP_TOKEN, $token);
 $error = null;
+$view = new View($app->translator, $app->theme, '', APP_NAME, APP_VERSION);
 
-if ($userCount === 0 && $_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['create_admin'])) {
+// Only Keycloak needs a first account. Account mode signs in with the
+// credentials from the environment, so no users row is created here.
+if (AuthConfig::usesKeycloak() && $userCount === 0 && $_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['create_admin'])) {
     Session::requireCsrf($_POST['csrf'] ?? null);
     if (!$tokenValid) {
         $error = 'The setup token is invalid.';
     } else {
         $email = strtolower(trim((string) ($_POST['email'] ?? '')));
-        $password = (string) ($_POST['password'] ?? '');
-        $confirm = (string) ($_POST['password_confirm'] ?? '');
         if (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
             $error = 'Enter a valid e-mail address.';
-        } elseif (strlen($password) < 12) {
-            $error = 'The password must have at least 12 characters.';
-        } elseif (!hash_equals($password, $confirm)) {
-            $error = 'The password confirmation does not match.';
+        } elseif ($app->db->fetchOne('SELECT id FROM users WHERE username = ?', [$email]) !== null) {
+            $error = 'A user with this e-mail address already exists.';
         } else {
             $app->db->execute(
-                'INSERT INTO users (username, password_hash, created_at) VALUES (?, ?, ?)',
-                [$email, password_hash($password, PASSWORD_DEFAULT), $app->clock->now()->format('Y-m-d H:i:s')]
+                'INSERT INTO users (username, password_hash, created_at) VALUES (?, NULL, ?)',
+                [$email, $app->clock->now()->format('Y-m-d H:i:s')]
             );
-            $id = (int) $app->db->link()->insert_id;
-            Session::login(['id' => $id, 'username' => $email]);
-            Session::flash('success', 'Welcome to Domain Solutions. Your administrator account is ready.');
-            header('Location: dashboard.php', true, 303);
+            Session::flash('success', $view->t('setup.sso_created'));
+            header('Location: index.php', true, 303);
             exit;
         }
     }
 }
 
-$view = new View($app->translator, $app->theme, '', APP_NAME, APP_VERSION);
 $view->head($view->t('setup.title'), 'auth-page');
 ?>
 <div class="auth-shell">
@@ -64,7 +67,10 @@ $view->head($view->t('setup.title'), 'auth-page');
             <?php $view->flashes(); ?>
             <?php if ($error !== null): ?><?php $view->alert('error', $error); ?><?php endif; ?>
 
-            <?php if ($userCount > 0): ?>
+            <?php if (AuthConfig::usesAccount()): ?>
+                <?php $view->alert('info', $view->t('setup.env_managed')); ?>
+                <a class="btn btn-primary btn-block" href="index.php"><?= $view->e($view->t('setup.go_login')) ?></a>
+            <?php elseif ($userCount > 0): ?>
                 <?php $view->alert('success', $view->t('setup.already_installed')); ?>
                 <p class="muted"><?= $view->e($view->t('setup.already_installed_help')) ?></p>
                 <a class="btn btn-primary btn-block" href="index.php"><?= $view->e($view->t('setup.go_login')) ?></a>
@@ -86,13 +92,9 @@ $view->head($view->t('setup.title'), 'auth-page');
                     <input type="hidden" name="token" value="<?= $view->e($token) ?>">
                     <label for="email"><?= $view->e($view->t('common.email')) ?></label>
                     <input id="email" type="email" name="email" autocomplete="username" required autofocus>
-                    <label for="password"><?= $view->e($view->t('common.password')) ?></label>
-                    <input id="password" type="password" name="password" autocomplete="new-password" minlength="12" required>
-                    <label for="password_confirm"><?= $view->e($view->t('setup.password_confirm')) ?></label>
-                    <input id="password_confirm" type="password" name="password_confirm" autocomplete="new-password" minlength="12" required>
                     <button type="submit" name="create_admin" value="1" class="btn btn-primary btn-block"><?= $view->e($view->t('setup.create_admin')) ?></button>
                 </form>
-                <p class="muted small"><?= $view->e($view->t('setup.password_help')) ?></p>
+                <p class="muted small"><?= $view->e($view->t('setup.sso_help')) ?></p>
             <?php endif; ?>
         </div>
     </div>

@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace DomainSolutions\Security;
 
+use DomainSolutions\Auth\AuthConfig;
+
 final class Security
 {
     private static ?string $nonce = null;
@@ -53,10 +55,20 @@ final class Security
 
         if ($html) {
             $nonce = self::nonce();
+            $script = "'self' 'nonce-{$nonce}'";
+            $connect = "'self'";
+            $frame = "'self'";
+            if (AuthConfig::captchaEnabled()) {
+                // reCAPTCHA v3 loads its API from google.com/gstatic.com and keeps
+                // the score badge in a Google-hosted iframe.
+                $script .= ' https://www.google.com/recaptcha/ https://www.gstatic.com/recaptcha/';
+                $connect .= ' https://www.google.com/recaptcha/';
+                $frame .= ' https://www.google.com/recaptcha/ https://recaptcha.google.com/recaptcha/';
+            }
             header(
                 "Content-Security-Policy: default-src 'self'; base-uri 'self'; form-action 'self'; " .
                 "frame-ancestors 'none'; object-src 'none'; img-src 'self' data:; " .
-                "script-src 'self' 'nonce-{$nonce}'; style-src 'self'; connect-src 'self'"
+                "script-src {$script}; style-src 'self'; connect-src {$connect}; frame-src {$frame}"
             );
         }
 
