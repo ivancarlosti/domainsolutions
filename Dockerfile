@@ -1,4 +1,4 @@
-FROM php:8.5-fpm-alpine
+FROM php:8.6-fpm-alpine
 
 # Runtime packages and build dependencies for the extensions used by the app.
 RUN apk add --no-cache --update nginx git unzip oniguruma libcurl \
