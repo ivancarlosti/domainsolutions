@@ -1,3 +1,10 @@
+# [8.3.0](https://github.com/ivancarlosti/domainsolutions/compare/v8.2.6...v8.3.0) (2026-11-30)
+
+
+### Features
+
+* **opensrs:** prove the plain-key XCP signature ([2816940](https://github.com/ivancarlosti/domainsolutions/commit/28169403aa3ca9bc9507504aab8d21a2ec41f851))
+
 ## [8.2.6](https://github.com/ivancarlosti/domainsolutions/compare/v8.2.5...v8.2.6) (2026-11-30)
 
 
