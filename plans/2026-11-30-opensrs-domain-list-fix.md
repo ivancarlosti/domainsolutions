@@ -140,3 +140,24 @@ Risks:
   docs and tickets must not quote a "known good signature" for other bytes.
 - `--body-file` sends whatever the file contains: it is a debugging aid, not a
   path for production traffic.
+
+## Confirmation against an independent client (2026-11-30)
+
+A reported-working n8n workflow signs with the identical expression,
+`md5(md5(xmlBody + apiKey) + apiKey)`, and its pinned output for an `a.nu`
+`LOOKUP` is `X-Signature aa290fdc62ad068c25fafc250e73c5e9` over a 521-byte,
+pretty-printed envelope (two-space indent, single-quoted declaration/DOCTYPE,
+`standalone='no'`, body `md5 e262ac1c9c75b7bc1caed2b60d2d1e1e`).
+
+Recomputing that envelope with Node reproduced `aa290fdc...` byte for byte, so
+the algorithm in `OpenSrsRegistrar` is **not** the problem. The adapter's compact
+`LOOKUP` body is 381 bytes and therefore hashes to a different, equally valid
+signature: OpenSRS verifies `X-Signature` against the bytes of the request it
+received, not against a canonical serialization. Comparing a hash from one
+layout with a hash from another proves nothing; only re-signing the *same* bytes
+(`--sign-only --body-file=`) compares the algorithm.
+
+`tests/run.php` now freezes the pretty-printed shape as well, with a placeholder
+key (no real key is stored), together with the variants that must diverge: one
+MD5 round, `md5(body)` only, uppercase first digest, appended newline and extra
+indentation.

@@ -167,6 +167,19 @@ A documented self-test for a local MD5 implementation is
 `tests/run.php` pins that vector and a frozen signature for the `type=list`
 body, so a refactor cannot silently change what gets signed.
 
+A client that works may sign a **differently formatted** envelope - a
+pretty-printed `LOOKUP` with `standalone='no'`, single quotes and two-space
+indentation - and still be correct: the digest covers the bytes *that client*
+posts, not a canonical form. Two signatures are only comparable when they cover
+identical bytes, so a different `body md5` between clients is expected and proves
+nothing by itself. Re-sign the captured bytes instead
+(`--sign-only --body-file=/tmp/body.xml`) to compare the algorithm. The suite
+pins both shapes: the compact `type=list` body and the indented `LOOKUP` body
+(521 bytes, `md5 e262ac1c9c75b7bc1caed2b60d2d1e1e`, signature
+`e63d4fc53653fe6bf77f30f6a3c38fe7` under the placeholder key), plus the wrong
+variants (one round, `md5(body)` only, uppercase digest, trailing newline, extra
+indentation) that must all diverge.
+
 Checklist, in order:
 
 1. Read the `-- response --` block: `HTTP status: 0` is a network problem

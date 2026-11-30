@@ -238,6 +238,9 @@ function probe_signature_report(
     $lines[] = 'These are the only two intermediates: md5 over the exact bytes that are POSTed';
     $lines[] = 'plus the key, then md5 over that hex digest plus the key again. An appended';
     $lines[] = 'NULL/CRLF, re-indented XML or a quoted .env value changes all three values.';
+    $lines[] = 'A reference client that posts a differently formatted envelope produces different';
+    $lines[] = 'values and is still correct: only the same bytes can be compared, so re-sign';
+    $lines[] = 'captured bytes with --body-file= instead of comparing two layouts.';
     $lines[] = '';
     $lines[] = 'Compare with a client that works. Use --body-out=body.xml to store the exact';
     $lines[] = 'bytes (copying the body below through a shell adds a trailing newline):';
@@ -291,7 +294,7 @@ $warnings = array_merge(
 if (preg_match('/^[A-Za-z0-9._-]{1,64}$/', $username) !== 1) {
     $warnings[] = 'OPENSRS_USERNAME contains characters outside [A-Za-z0-9._-]; use the reseller username shown in the panel.';
 }
-if (preg_match('/^[A-Za-z0-9]{16,64}$/', $apiKey) !== 1) {
+if (preg_match('/^[A-Za-z0-9]{16,256}$/', $apiKey) !== 1) {
     $warnings[] = 'OPENSRS_API_KEY is not a plain alphanumeric token; check for spaces, quotes or a truncated copy.';
 }
 if (str_contains($username, '@')) {

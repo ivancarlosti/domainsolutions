@@ -242,6 +242,60 @@ test('OpenSRS signature algorithm, frozen vector and credential trimming', funct
     );
 });
 
+test('OpenSRS signs the posted bytes, so formatting changes the digest', function (): void {
+    // A working n8n workflow posts this 521-byte, two-space-indented LOOKUP
+    // envelope (single-quoted declaration and DOCTYPE) and signs the plain key
+    // with the same two MD5 rounds. Both shapes are valid: OpenSRS verifies
+    // X-Signature against the bytes of the request it received, so the compact
+    // envelope the adapter sends does not have to look like this one - it only
+    // has to be signed as sent. The key is a placeholder; no real key is stored.
+    $body = <<<'XML'
+<?xml version='1.0' encoding='UTF-8' standalone='no'?>
+<!DOCTYPE OPS_envelope SYSTEM 'ops.dtd'>
+<OPS_envelope>
+  <header>
+    <version>0.9</version>
+  </header>
+  <body>
+    <data_block>
+      <dt_assoc>
+        <item key="protocol">XCP</item>
+        <item key="action">LOOKUP</item>
+        <item key="object">DOMAIN</item>
+        <item key="attributes">
+          <dt_assoc>
+            <item key="domain">a.nu</item>
+          </dt_assoc>
+        </item>
+      </dt_assoc>
+    </data_block>
+  </body>
+</OPS_envelope>
+XML;
+    $key = 'opensrs-secret';
+
+    checkSame(521, strlen($body), 'the pretty-printed LOOKUP envelope changed size');
+    checkSame('e262ac1c9c75b7bc1caed2b60d2d1e1e', md5($body), 'pretty-printed body md5 changed');
+    $first = md5($body . $key);
+    checkSame('cafd7013947d03d544847b94e9ada256', $first, 'first MD5 round changed');
+    $signature = md5($first . $key);
+    checkSame('e63d4fc53653fe6bf77f30f6a3c38fe7', $signature, 'second MD5 round changed');
+
+    // Every documented way of getting the formula wrong must diverge from the
+    // vector, which is why a signature is only comparable against identical
+    // bytes: md5(body) alone, an uppercase digest, one MD5 round, an appended
+    // newline (what copying a body through a shell does) and extra indentation.
+    checkTrue(md5(md5($body) . $key) !== $signature, 'one round over md5(body) must not match');
+    checkTrue(md5(strtoupper($first) . $key) !== $signature, 'an uppercase first digest must not match');
+    checkTrue(md5(md5($body . $key . $key)) !== $signature, 'a single MD5 over body+key+key must not match');
+    checkTrue(md5(md5($body . "\n" . $key) . $key) !== $signature, 'an appended newline must not match');
+    $reindented = str_replace('  <header>', '    <header>', $body);
+    checkTrue(
+        $reindented !== $body && md5(md5($reindented . $key) . $key) !== $signature,
+        'extra indentation must not match'
+    );
+});
+
 test('OpenSRS pagination and API error surfacing', function (): void {
     $envelope = static function (string $success, string $remainder, array $names, string $code = '400', string $text = 'Missing required field: domain'): string {
         $list = '';
