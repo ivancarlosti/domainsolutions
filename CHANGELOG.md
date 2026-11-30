@@ -1,3 +1,10 @@
+# [8.5.0](https://github.com/ivancarlosti/domainsolutions/compare/v8.4.0...v8.5.0) (2026-11-30)
+
+
+### Features
+
+* **opensrs-probe:** --expect asserts a signature and blocks a mismatching send ([cec5887](https://github.com/ivancarlosti/domainsolutions/commit/cec5887c63192bfaff4cdfedefb767721eb2a7e9))
+
 # [8.4.0](https://github.com/ivancarlosti/domainsolutions/compare/v8.3.1...v8.4.0) (2026-11-30)
 
 
