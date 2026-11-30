@@ -11,6 +11,8 @@ declare(strict_types=1);
  *   php bin/opensrs-probe.php --lookup                 # official minimal LOOKUP payload
  *   php bin/opensrs-probe.php --domain=example.com     # add the `domain` attribute
  *   php bin/opensrs-probe.php --endpoint=https://horizon.opensrs.net:55443
+ *   php bin/opensrs-probe.php --sign-only              # print the signature, send nothing
+ *   php bin/opensrs-probe.php --sign-only --body-file=body.xml
  *
  * The API key is never printed; only its length and character class are shown.
  */
@@ -44,6 +46,27 @@ function probe_mask(string $value): string
     }
 
     return substr($value, 0, 2) . str_repeat('*', max(1, $length - 4)) . substr($value, -2);
+}
+
+/**
+ * libcurl honours these by default, so a forward proxy silently changes the
+ * source IP OpenSRS sees and can rewrite or drop the X-* headers.
+ *
+ * @return list<string>
+ */
+function probe_proxy_env(): array
+{
+    $keys = ['HTTPS_PROXY', 'https_proxy', 'HTTP_PROXY', 'http_proxy', 'ALL_PROXY', 'all_proxy', 'NO_PROXY', 'no_proxy'];
+    $found = [];
+    foreach ($keys as $key) {
+        $value = getenv($key);
+        if (!is_string($value) || $value === '') {
+            continue;
+        }
+        $found[] = $key . '=' . (string) preg_replace('#//[^/@]+@#', '//***@', $value);
+    }
+
+    return $found;
 }
 
 /**
@@ -86,7 +109,7 @@ function probe_envelope(string $action, array $attributes): string
 }
 
 /**
- * @return array{is_success: ?string, response_code: ?string, response_text: ?string, count: ?string, remainder: ?string, domains: list<string>}
+ * @return array{is_success: ?string, response_code: ?string, response_text: ?string, object: ?string, action: ?string, count: ?string, remainder: ?string, domains: list<string>}
  */
 function probe_parse(string $body): array
 {
@@ -99,6 +122,8 @@ function probe_parse(string $body): array
             'is_success' => null,
             'response_code' => null,
             'response_text' => null,
+            'object' => null,
+            'action' => null,
             'count' => null,
             'remainder' => null,
             'domains' => [],
@@ -130,6 +155,8 @@ function probe_parse(string $body): array
         'is_success' => $pick('//data_block/dt_assoc/item[@key="is_success"]'),
         'response_code' => $pick('//data_block/dt_assoc/item[@key="response_code"]'),
         'response_text' => $pick('//data_block/dt_assoc/item[@key="response_text"]'),
+        'object' => $pick('//data_block/dt_assoc/item[@key="object"]'),
+        'action' => $pick('//data_block/dt_assoc/item[@key="action"]'),
         'count' => $pick('//attributes/dt_assoc/item[@key="count"]'),
         'remainder' => $pick('//attributes/dt_assoc/item[@key="remainder"]'),
         'domains' => $domains,
@@ -137,14 +164,19 @@ function probe_parse(string $body): array
 }
 
 /**
+ * Codes below were measured against both XCP hosts; OpenSRS answers HTTP 200
+ * even when it rejects the call.
+ *
  * @return list<string>
  */
 function probe_hints(?string $code, string $text): array
 {
-    $hints = [
-        '410' => 'Reseller authentication failed: the API key or X-Username was rejected. Test and live keys are different, so a key copied from the test panel fails on the live host.',
-        '415' => 'OpenSRS treated the call as an end-user (registrant) request: it did not accept the reseller signature. Check for an API key from the other environment, a key with stray whitespace, or an end-user username in X-Username.',
-        '400' => 'Generic error. Got: ' . ($text !== '' ? $text : 'no text'),
+    $measured = [
+        '400' => 'OpenSRS does not know this reseller username ("Could not get credentials for reseller X"): use the panel login exactly; a trailing space shows up as "reseller ivancarlos .".',
+        '401' => 'The reseller exists but the signature did not verify: the API key does not belong to this username. Test and live keys differ, and re-generating a key invalidates the previous one.',
+        '410' => 'Reseller authentication error: the credential was rejected as a reseller login.',
+        '415' => 'OpenSRS resolved the credential to an end-user (registrant) instead of a reseller: X-Username must be the reseller login that owns the API key, not the account email, a sub-user or a domain customer login.',
+        '460' => 'The credential headers never arrived: OPENSRS_USERNAME/OPENSRS_API_KEY are empty, or a proxy stripped X-Username/X-Signature.',
         '300' => 'Rate limited by OpenSRS; retry later.',
         '310' => 'Too many simultaneous connections from this account.',
         '465' => 'Invalid data in the request attributes (check the saved .env values).',
@@ -152,25 +184,87 @@ function probe_hints(?string $code, string $text): array
     ];
 
     $result = [];
-    if ($code !== null && isset($hints[$code])) {
-        $result[] = $hints[$code];
+    if ($code !== null && isset($measured[$code])) {
+        $result[] = $measured[$code];
     }
-    if (stripos($text, 'ip address') !== false) {
-        $result[] = 'Whitelist this server public IP under manage.opensrs.com > Account Settings > IP Access Rules.';
+    $lower = strtolower($text);
+    if (str_contains($lower, 'ip address')) {
+        $result[] = 'This host egress IP is not allowed: add it under Account Settings > IP Access Rules (--check-ip prints it).';
+    }
+    if ($code === '400' && !str_contains($lower, 'credentials for reseller') && !str_contains($lower, 'ip address')) {
+        $result[] = 'Unmapped 400 text: ' . ($text !== '' ? $text : 'no text');
     }
 
     return $result;
 }
 
-$options = getopt('', ['help', 'lookup::', 'domain::', 'endpoint::']);
+/**
+ * OpenSRS authenticates with two MD5 rounds over the exact body that is POSTed:
+ * md5(md5(body . api_key) . api_key), lowercase hex. Printing both digests lets
+ * a signature produced by another client be compared byte for byte, while the
+ * key itself stays hidden.
+ *
+ * @param list<string> $warnings
+ * @return list<string>
+ */
+function probe_signature_report(
+    string $body,
+    string $apiKey,
+    string $mode,
+    string $username,
+    array $warnings,
+    ?string $bodyOut = null
+): array
+{
+    $first = md5($body . $apiKey);
+    $lines = [
+        '== OpenSRS signature (nothing sent) ==',
+        'algorithm     : md5(md5(body . api_key) . api_key), lowercase hex, 32 chars',
+        'X-Username    : ' . probe_mask($username) . ' (length ' . strlen($username) . ')',
+        'API key       : ' . str_repeat('*', 8) . ' (length ' . strlen($apiKey) . ', no characters printed)',
+        'mode          : ' . $mode,
+        'body bytes    : ' . strlen($body),
+        'body md5      : ' . md5($body),
+        'first md5     : ' . $first,
+        'X-Signature   : ' . md5($first . $apiKey),
+    ];
+    if ($bodyOut !== null) {
+        $lines[] = 'body file     : ' . $bodyOut . ' (exact bytes, no trailing newline)';
+    }
+    foreach ($warnings as $warning) {
+        $lines[] = 'WARNING       : ' . $warning;
+    }
+    $lines[] = '';
+    $lines[] = 'These are the only two intermediates: md5 over the exact bytes that are POSTed';
+    $lines[] = 'plus the key, then md5 over that hex digest plus the key again. An appended';
+    $lines[] = 'NULL/CRLF, re-indented XML or a quoted .env value changes all three values.';
+    $lines[] = '';
+    $lines[] = 'Compare with a client that works. Use --body-out=body.xml to store the exact';
+    $lines[] = 'bytes (copying the body below through a shell adds a trailing newline):';
+    $lines[] = '  node -e \'const c=require("crypto"),fs=require("fs"),k=process.env.OPENSRS_API_KEY,'
+        . 'h=x=>c.createHash("md5").update(x).digest("hex"),b=fs.readFileSync(process.argv[1]),'
+        . 'm=Buffer.concat([b,Buffer.from(k)]);console.log("first",h(m));console.log("signature",h(h(m)+k))\' body.xml';
+    $lines[] = '';
+    $lines[] = '-- signed body --';
+    $lines[] = $body;
+
+    return $lines;
+}
+
+$options = getopt('', ['help', 'lookup::', 'domain::', 'endpoint::', 'check-ip', 'sign-only', 'body-file::', 'body-out::']);
 if (isset($options['help'])) {
     probe_out([
         'Usage: php bin/opensrs-probe.php [--lookup[=domain]] [--domain=domain] [--endpoint=url]',
+        '                                 [--check-ip] [--sign-only] [--body-file=path] [--body-out=path]',
         '',
         '  (no flags)      send the same action=GET / type=list request the sync uses',
         '  --lookup[=d]    send the minimal LOOKUP payload from the OpenSRS quick-start',
         '  --domain=d      include an <item key="domain">d</item> attribute',
         '  --endpoint=url  override OPENSRS_API_URL (e.g. the horizon test host)',
+        '  --check-ip      also print the public egress IP to compare with IP Access Rules',
+        '  --sign-only     print md5(body+key) and X-Signature for the payload and exit',
+        '  --body-file=p   sign (and send, unless --sign-only) the bytes of file p verbatim',
+        '  --body-out=p    write the signed bytes to p verbatim, to feed --body-file or node',
     ]);
 
     exit(0);
@@ -200,34 +294,77 @@ if (preg_match('/^[A-Za-z0-9._-]{1,64}$/', $username) !== 1) {
 if (preg_match('/^[A-Za-z0-9]{16,64}$/', $apiKey) !== 1) {
     $warnings[] = 'OPENSRS_API_KEY is not a plain alphanumeric token; check for spaces, quotes or a truncated copy.';
 }
+if (str_contains($username, '@')) {
+    $warnings[] = 'OPENSRS_USERNAME looks like an email address; OpenSRS expects the reseller username (the login shown next to the profile icon, e.g. "ivancarlos").';
+}
 
 $isLookup = array_key_exists('lookup', $options);
+$signOnly = array_key_exists('sign-only', $options);
+$bodyFile = isset($options['body-file']) && is_string($options['body-file']) && $options['body-file'] !== ''
+    ? $options['body-file']
+    : null;
 $domain = isset($options['domain']) && is_string($options['domain']) && $options['domain'] !== ''
     ? trim($options['domain'])
     : null;
 
-if ($isLookup) {
-    $lookupDomain = isset($options['lookup']) && is_string($options['lookup']) && $options['lookup'] !== ''
-        ? trim($options['lookup'])
-        : 'opensrs-probe-' . bin2hex(random_bytes(4)) . '.com';
-    $action = 'LOOKUP';
-    $attributes = ['domain' => $lookupDomain];
+if ($bodyFile !== null) {
+    if (!is_file($bodyFile) || !is_readable($bodyFile)) {
+        probe_out(['--body-file: cannot read ' . $bodyFile], true);
+        exit(2);
+    }
+    $body = (string) file_get_contents($bodyFile);
+    if ($body === '') {
+        probe_out(['--body-file: ' . $bodyFile . ' is empty'], true);
+        exit(2);
+    }
+    $action = '(from --body-file)';
+    $mode = 'custom body from ' . $bodyFile;
+    if ($isLookup || $domain !== null) {
+        $warnings[] = '--body-file overrides --lookup and --domain: only the bytes of ' . $bodyFile . ' are signed and sent.';
+    }
 } else {
-    $action = 'GET';
-    $attributes = [
-        'type' => 'list',
-        'limit' => PROBE_PAGE_SIZE,
-        'page' => 0,
-        'min_to_expiry' => PROBE_MIN_DAYS,
-        'max_to_expiry' => PROBE_MAX_DAYS,
-    ];
-    if ($domain !== null) {
-        $attributes['domain'] = $domain;
+    if ($isLookup) {
+        $lookupDomain = isset($options['lookup']) && is_string($options['lookup']) && $options['lookup'] !== ''
+            ? trim($options['lookup'])
+            : 'opensrs-probe-' . bin2hex(random_bytes(4)) . '.com';
+        $action = 'LOOKUP';
+        $attributes = ['domain' => $lookupDomain];
+    } else {
+        $action = 'GET';
+        $attributes = [
+            'type' => 'list',
+            'limit' => PROBE_PAGE_SIZE,
+            'page' => 0,
+            'min_to_expiry' => PROBE_MIN_DAYS,
+            'max_to_expiry' => PROBE_MAX_DAYS,
+        ];
+        if ($domain !== null) {
+            $attributes['domain'] = $domain;
+        }
+    }
+
+    $body = probe_envelope($action, $attributes);
+    $mode = $isLookup ? 'LOOKUP (credential check)' : 'GET DOMAIN type=list (same as sync)';
+}
+
+$signature = md5(md5($body . $apiKey) . $apiKey);
+
+$bodyOut = isset($options['body-out']) && is_string($options['body-out']) && $options['body-out'] !== ''
+    ? $options['body-out']
+    : null;
+if ($bodyOut !== null) {
+    $written = @file_put_contents($bodyOut, $body);
+    if ($written !== strlen($body)) {
+        probe_out(['--body-out: cannot write ' . strlen($body) . ' bytes to ' . $bodyOut], true);
+        exit(2);
     }
 }
 
-$body = probe_envelope($action, $attributes);
-$signature = md5(md5($body . $apiKey) . $apiKey);
+if ($signOnly) {
+    probe_out(probe_signature_report($body, $apiKey, $mode, $username, $warnings, $bodyOut));
+    exit(0);
+}
+
 $headers = [
     'Content-Type: text/xml',
     'Accept: text/xml',
@@ -241,8 +378,26 @@ $report = [
     'X-Username    : ' . probe_mask($username) . ' (length ' . strlen($username) . ')',
     'API key       : ' . str_repeat('*', 8) . ' (length ' . strlen($apiKey) . ', no characters printed)',
     'action        : ' . $action,
-    'mode          : ' . ($isLookup ? 'LOOKUP (credential check)' : 'GET DOMAIN type=list (same as sync)'),
+    'mode          : ' . $mode,
+    'signed body   : ' . strlen($body) . ' bytes, md5 ' . md5($body) . ' (--sign-only prints both md5 rounds)',
 ];
+if ($bodyOut !== null) {
+    $report[] = 'body file     : ' . $bodyOut . ' (exact bytes, no trailing newline)';
+}
+$proxies = probe_proxy_env();
+$report[] = 'proxy env     : ' . ($proxies === [] ? '(none)' : implode(' ', $proxies));
+if ($proxies !== []) {
+    $report[] = 'NOTE          : libcurl uses these by default. A forward proxy changes the source IP';
+    $report[] = '                OpenSRS sees and can rewrite or drop the X-Username/X-Signature headers.';
+}
+if (array_key_exists('check-ip', $options)) {
+    $ipResponse = (new \DomainSolutions\Http\CurlHttpClient(10))->request('GET', 'https://api.ipify.org', [
+        'retries' => 0,
+        'timeout' => 10,
+    ]);
+    $report[] = 'egress IP     : ' . ($ipResponse->status === 200 ? trim($ipResponse->body) : 'unknown (' . trim($ipResponse->body) . ')');
+    $report[] = '                must be covered by Account Settings > IP Access Rules (live host only).';
+}
 foreach ($warnings as $warning) {
     $report[] = 'WARNING       : ' . $warning;
 }
@@ -265,25 +420,39 @@ $response = $client->request('POST', $endpoint, [
 ]);
 
 $result = probe_parse($response->body);
-probe_out([
+$summary = [
     '-- response --',
     'HTTP status   : ' . $response->status,
     'Content-Type  : ' . ($response->header('content-type') ?? '(none)'),
+    'reply object  : ' . ($result['object'] ?? '(none)'),
+    'reply action  : ' . ($result['action'] ?? '(none)'),
     'is_success    : ' . ($result['is_success'] ?? '(none)'),
     'response_code : ' . ($result['response_code'] ?? '(none)'),
     'response_text : ' . ($result['response_text'] ?? '(none)'),
     'count         : ' . ($result['count'] ?? '(none)'),
     'remainder     : ' . ($result['remainder'] ?? '(none)'),
     'domains       : ' . count($result['domains']),
-]);
+];
 foreach ($result['domains'] as $name) {
-    probe_out(['  - ' . $name]);
+    $summary[] = '  - ' . $name;
 }
-probe_out(['', '-- raw body --', $response->body]);
+if ($response->headers !== []) {
+    $summary[] = '-- response headers --';
+    foreach ($response->headers as $name => $value) {
+        $summary[] = '  ' . $name . ': ' . $value;
+    }
+}
+$summary[] = '';
+$summary[] = '-- raw body --';
+$summary[] = $response->body;
+probe_out($summary);
 
 $hints = probe_hints($result['response_code'], (string) $result['response_text']);
 if ($response->status === 0) {
     $hints[] = 'No HTTP response: this host cannot reach ' . $endpoint . '. Check outbound access to port 55443 (firewall/proxy/DNS).';
+}
+if ($response->status !== 0 && $result['is_success'] === null && !str_starts_with(ltrim($response->body), '<?xml')) {
+    $hints[] = 'The reply is not an XCP envelope: a proxy, WAF or captive portal answered instead of OpenSRS.';
 }
 if ($hints !== []) {
     probe_out(['', '-- hints --']);
@@ -293,10 +462,17 @@ if ($hints !== []) {
     probe_out([
         '',
         'Next:',
-        '1. php bin/opensrs-probe.php --lookup',
-        '   200/210/211 proves username, signature, TLS and the IP allow-list are correct.',
-        '2. php bin/opensrs-probe.php --endpoint=https://horizon.opensrs.net:55443',
+        '1. php bin/opensrs-probe.php --lookup --check-ip',
+        '   is_success 1 proves username, signature, TLS and the IP allow-list are correct.',
+        '2. php bin/opensrs-probe.php --lookup --endpoint=https://horizon.opensrs.net:55443',
         '   If this succeeds while the live host fails, OPENSRS_API_KEY is a test-environment key.',
+        '3. php bin/opensrs-probe.php --sign-only --body-out=/tmp/body.xml',
+        '   Prints body bytes, md5(body + key) and X-Signature without sending anything, and',
+        '   writes the exact signed bytes: compare those three values with the client that',
+        '   works, or re-sign bytes captured from it with --sign-only --body-file=/tmp/body.xml.',
+        '4. After editing .env run `docker compose up -d` (a restart keeps the old environment),',
+        '   then repeat step 1 inside the container:',
+        '   docker exec domainsolutions php /var/www/html/bin/opensrs-probe.php --lookup --check-ip',
     ]);
 }
 

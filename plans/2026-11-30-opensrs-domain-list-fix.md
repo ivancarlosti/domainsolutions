@@ -3,8 +3,9 @@
 - **Date:** 2026-11-30
 - **Status:** Implemented
 - **Scope:** `src/Registrar/OpenSrsRegistrar.php`, `dbconfig.php`,
-  `docker/.env.example`, `docs/registrars.md`, `docs/configuration.md`,
-  `README.md`, `tests/run.php`, `tests/fixtures/opensrs_domains.xml`
+  `docker/.env.example`, `bin/opensrs-probe.php`, `docs/registrars.md`,
+  `docs/configuration.md`, `README.md`, `tests/run.php`,
+  `tests/fixtures/opensrs_domains.xml`
 
 ## Context
 
@@ -57,9 +58,11 @@ default to the live RWI endpoint.
 ## Follow-up: 415 "Authentication Error" on the live host
 
 OpenSRS answers HTTP 200 for failures and authenticates in an `AUTHENTICATE`
-step before running the command, so a rejected signature surfaces as code 415
-(registrant/end-user) while a missing header is 460 and an unknown reseller is
-400. `bin/opensrs-probe.php` was added to make that visible:
+step before running the command. The symptom first reported was `415`, which the
+official response-code table defines as *registrant* (end-user) authentication
+("Invalid Password supplied"), i.e. the credential resolved outside the reseller
+namespace; a rejected reseller signature is `401`, a missing header `460` and an
+unknown reseller `400`. `bin/opensrs-probe.php` was added to make that visible:
 
 * prints the exact body and headers that get signed, the raw reply and a hint
   per `response_code`, without ever printing the API key;
@@ -69,3 +72,71 @@ step before running the command, so a rejected signature surfaces as code 415
 
 End-user credentials are trimmed before signing because a stray space or CRLF
 in `.env` changes the signature and produces the same 415.
+
+### Measured reply matrix (live `rr-n1-tor` and test `horizon`, 2026-11-30)
+
+| Request | Code | Text |
+| --- | --- | --- |
+| `X-Username: ivancarlos` + wrong key | 401 | `Authentication Failed` |
+| `X-Username: ivan@ivancarlos.com.br` + key | 400 | `Could not get credentials for reseller ivan@ivancarlos.com.br.` |
+| `X-Username: ivancarlos ` (trailing space) | 400 | `Could not get credentials for reseller ivancarlos .` |
+| signature computed over other bytes / uppercase key | 401 | `Authentication Failed` |
+| `X-API-Key` only, no `X-Username` | 460 | `Missing X-Username: header` |
+| `X-Username` only, no `X-Signature` | 460 | `Missing X-Signature: header` |
+
+So a known reseller with a rejected signature is **401**, an unknown username is
+**400**, and **415** means OpenSRS resolved the credential to an end-user
+(registrant) account - an email, a sub-user or a domain-customer login. Both
+hosts answer identically, which rules out "wrong environment" as the only cause.
+
+### Reverse proxy / egress
+
+The API call is outbound, so a reverse proxy in front of the app (nginx, Traefik,
+caddy) cannot affect it. What does matter:
+
+* the public IP the container egresses from must be in Account Settings > IP
+  Access Rules on the live host - `--check-ip` prints it (`api.ipify.org`);
+* a forward proxy exported through `HTTPS_PROXY`/`ALL_PROXY` is honoured by
+  libcurl, changes that source IP and can drop the `X-Username`/`X-Signature`
+  headers, so the probe now lists those variables (credentials masked);
+* `docker compose restart` keeps the old environment: after editing `docker/.env`
+  the container has to be recreated with `docker compose up -d`.
+
+## Follow-up: is the plain key hashed by the adapter? (2026-11-30)
+
+Yes, and it was already the case: the OpenSRS quick-start signs with
+`md5(md5($xml . $api_key) . $api_key)`, which is what
+`OpenSrsRegistrar::request()` computes over the exact body it POSTs.
+`.env` therefore holds the **plain** key (`OPENSRS_API_KEY`, or
+`OPENSRS_API_KEY_FILE`); storing a pre-computed digest there would fail, because
+the hash covers each request's bytes. What was missing was a way to *prove* that
+from the outside.
+
+Steps:
+
+1. `bin/opensrs-probe.php --sign-only` prints `body bytes`,
+   `md5(body + api_key)` and the resulting `X-Signature` and sends nothing;
+   `--body-out=path` writes those exact bytes (a shell copy appends a newline and
+   changes every digest) and `--body-file=path` signs - and, without
+   `--sign-only`, posts - bytes captured from another client. That makes a PHP
+   signature diffable 1:1 against a client that works, without printing the key.
+2. `tests/run.php` pins the documented MD5 self-test
+   (`md5('ConnecttoOpenSRSviaSSL') = e787cc1d1951dfec4827cede7b1a0933`) plus a
+   frozen `body md5` (`42e4631891da370f83bb7d5bc8593168`) and `X-Signature`
+   (`5b8bc140187c88f428844f7e1fbf0433`) for the `type=list` payload. The suite now
+   runs with a padded `OPENSRS_USERNAME`/`OPENSRS_API_KEY`, so the vector also
+   proves credentials are trimmed before signing. The previous assertion
+   recomputed the same expression as the implementation and could not catch a
+   change in either.
+3. `docs/registrars.md` gained a `Signature` section (plain key in `.env`,
+   per-request hashing, the documented gotchas: extra NULL/CRLF, uppercase hex,
+   re-indented body) and the official wording for `410`/`415`.
+
+Risks:
+
+- `md5(body + key)` is derived key material: it is printed only by
+  `--sign-only`, never by the default probe output or the sync.
+- A signature is body-specific, so `limit`, `page` or attribute order changes it;
+  docs and tickets must not quote a "known good signature" for other bytes.
+- `--body-file` sends whatever the file contains: it is a debugging aid, not a
+  path for production traffic.

@@ -5,8 +5,10 @@ declare(strict_types=1);
 putenv('APP_SECRET=unit-test-secret-do-not-use-in-production');
 putenv('ENOM_UID=enom-test');
 putenv('ENOM_PW=enom-secret');
-putenv('OPENSRS_USERNAME=opensrs-test');
-putenv('OPENSRS_API_KEY=opensrs-secret');
+// The trailing spaces are intentional: .env values often carry one, and the
+// adapter must trim credentials before signing (see the OpenSRS signature test).
+putenv('OPENSRS_USERNAME=opensrs-test ');
+putenv('OPENSRS_API_KEY=opensrs-secret ');
 putenv('OPENPROVIDER_USERNAME=openprovider-test');
 putenv('OPENPROVIDER_PASSWORD=openprovider-secret');
 putenv('DOMAIN101_API_TOKEN=101-test-token');
@@ -202,6 +204,44 @@ test('OpenSRS XML adapter', function (): void {
     checkSame(false, in_array('X-API-Key: opensrs-secret', $headers, true), 'raw API key must not be sent');
 });
 
+test('OpenSRS signature algorithm, frozen vector and credential trimming', function (): void {
+    // The OpenSRS HTTPS-post guide publishes this digest as the way to prove a local
+    // MD5 implementation is correct (lowercase hex, no stray bytes). See
+    // https://domains.opensrs.guide/docs/troubleshooting
+    checkSame('e787cc1d1951dfec4827cede7b1a0933', md5('ConnecttoOpenSRSviaSSL'), 'documented MD5 test vector');
+
+    $http = new FakeHttpClient([new HttpResponse(200, [], fixture('opensrs_domains.xml'))]);
+    (new OpenSrsRegistrar($http))->fetchDomains();
+    $body = (string) $http->requests[0][2]['body'];
+    $headers = array_map('strval', $http->requests[0][2]['headers']);
+
+    // Frozen: changing the signed bytes, the number of MD5 rounds or the order of
+    // the concatenation must fail here. The key is the trimmed OPENSRS_API_KEY,
+    // which carries a trailing space in the environment for this suite.
+    checkSame('42e4631891da370f83bb7d5bc8593168', md5($body), 'the signed list body changed');
+    checkSame(
+        '5b8bc140187c88f428844f7e1fbf0433',
+        md5(md5($body . 'opensrs-secret') . 'opensrs-secret'),
+        'frozen md5(md5(body . key) . key) vector'
+    );
+    checkTrue(
+        in_array('X-Signature: 5b8bc140187c88f428844f7e1fbf0433', $headers, true),
+        'the adapter must send the frozen signature over the body it posts'
+    );
+    $signatureHeader = '';
+    foreach ($headers as $header) {
+        if (str_starts_with($header, 'X-Signature: ')) {
+            $signatureHeader = $header;
+            break;
+        }
+    }
+    checkSame(
+        1,
+        preg_match('/^X-Signature: [0-9a-f]{32}$/', $signatureHeader),
+        'the signature is lowercase 32-char hex; uppercase digests are rejected'
+    );
+});
+
 test('OpenSRS pagination and API error surfacing', function (): void {
     $envelope = static function (string $success, string $remainder, array $names, string $code = '400', string $text = 'Missing required field: domain'): string {
         $list = '';
@@ -245,20 +285,25 @@ test('OpenSRS pagination and API error surfacing', function (): void {
     }
     checkSame('OpenSRS: Missing required field: domain (code 400)', $message, 'API errors must not look like an empty account');
 
-    $authError = new FakeHttpClient([
-        new HttpResponse(200, [], $envelope('0', '0', [], '415', 'Authentication Error.')),
-    ]);
-    $authMessage = '';
-    try {
-        (new OpenSrsRegistrar($authError))->fetchDomains();
-    } catch (\DomainSolutions\Registrar\RegistrarException $e) {
-        $authMessage = $e->getMessage();
+    $authCases = [
+        ['415', 'Authentication Error.', 'reseller login that owns OPENSRS_API_KEY', '415 = credential resolved to an end-user'],
+        ['401', 'Authentication Failed', 'rejected the signature', '401 = known reseller, bad signature'],
+        ['400', 'Could not get credentials for reseller ivan@ivancarlos.com.br.', 'not the account email', '400 = unknown reseller username'],
+    ];
+    foreach ($authCases as [$code, $text, $expected, $label]) {
+        $authError = new FakeHttpClient([new HttpResponse(200, [], $envelope('0', '0', [], $code, $text))]);
+        $authMessage = '';
+        try {
+            (new OpenSrsRegistrar($authError))->fetchDomains();
+        } catch (\DomainSolutions\Registrar\RegistrarException $e) {
+            $authMessage = $e->getMessage();
+        }
+        checkTrue(
+            str_contains($authMessage, 'OpenSRS: ' . $text . ' (code ' . $code . ')')
+                && str_contains($authMessage, $expected),
+            $label
+        );
     }
-    checkTrue(
-        str_contains($authMessage, 'OpenSRS: Authentication Error. (code 415)')
-            && str_contains($authMessage, 'test and live keys differ'),
-        'a 415 must explain that the API key does not match the username/environment'
-    );
 });
 
 test('OpenProvider JSON adapter', function (): void {

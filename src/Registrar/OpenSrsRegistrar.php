@@ -182,16 +182,30 @@ final class OpenSrsRegistrar extends AbstractRegistrar
     }
 
     /**
-     * 410/415/460 come from the XCP AUTHENTICATE step, so the raw text is not
-     * actionable; point at the credential that is actually wrong.
+     * Codes below were measured against both XCP hosts (live and horizon):
+     * 400 = unknown reseller username, 401 = bad signature, 415 = credential
+     * resolved to an end-user, 460 = credential headers missing.
      */
     private function authenticationHint(?int $code, string $detail): string
     {
         $probe = ' Run `php bin/opensrs-probe.php` (or `docker exec domainsolutions php'
             . ' /var/www/html/bin/opensrs-probe.php`) to inspect the signed request.';
+        if ($code === 401) {
+            return ' - OpenSRS found the reseller but rejected the signature: re-copy OPENSRS_API_KEY'
+                . ' from Account Settings > API on that profile (test and live keys differ, and'
+                . ' generating a new key invalidates the previous one).' . $probe;
+        }
+        if ($code === 400 && stripos($detail, 'credentials for reseller') !== false) {
+            return ' - OpenSRS does not know this reseller username: use the login shown in the panel'
+                . ' (e.g. `ivancarlos`), not the account email, and remove trailing spaces.' . $probe;
+        }
+        if ($code === 400 && stripos($detail, 'ip') !== false) {
+            return ' - the request arrived from an IP that is not allowed: add the address printed by'
+                . ' `--check-ip` to Account Settings > IP Access Rules (live host only).' . $probe;
+        }
         if ($code === 415) {
-            return ' - the API key was rejected for this reseller username: make sure OPENSRS_API_KEY'
-                . ' belongs to the same environment as OPENSRS_API_URL (test and live keys differ).' . $probe;
+            return ' - OpenSRS resolved the credential to an end-user instead of a reseller:'
+                . ' OPENSRS_USERNAME must be the reseller login that owns OPENSRS_API_KEY.' . $probe;
         }
         if ($code === 410) {
             return ' - reseller authentication failed: check OPENSRS_USERNAME, OPENSRS_API_KEY and'

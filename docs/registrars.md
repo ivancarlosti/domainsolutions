@@ -56,9 +56,10 @@ syncs one provider.
   (`horizon.opensrs.net` is the test environment). Requests use the XCP OPS
   envelope with `action=GET`, `object=DOMAIN` and `attributes.type=list`,
   authenticated with `X-Username` plus `X-Signature`
-  (`md5(md5(body . api_key) . api_key)`). `domain_list` and `ext_results` are
-  merged per page (`limit=100`, `page` starts at 0, `remainder` drives
-  pagination) and normalized into associative arrays. Only returned fields
+  (`md5(md5(body . api_key) . api_key)`, computed per request from the plain key
+  in `OPENSRS_API_KEY` - see [Signature](#signature)). `domain_list` and
+  `ext_results` are merged per page (`limit=100`, `page` starts at 0, `remainder`
+  drives pagination) and normalized into associative arrays. Only returned fields
   populate the domain, and `is_success=0` is reported as an error instead of an
   empty list. Live accounts must whitelist the server IP in the OpenSRS panel.
 * **OpenProvider** - `POST /v1/auth/login` obtains a bearer token, then
@@ -78,39 +79,120 @@ key is never printed - only its length and character class.
 ```bash
 php bin/opensrs-probe.php                       # the GET DOMAIN / type=list call the sync makes
 php bin/opensrs-probe.php --lookup              # minimal LOOKUP payload (credential check)
+php bin/opensrs-probe.php --lookup --check-ip   # also prints this host's public egress IP
 php bin/opensrs-probe.php --domain=example.com  # add the `domain` attribute
 php bin/opensrs-probe.php --endpoint=https://horizon.opensrs.net:55443
 
 # same thing inside the running container
-docker exec domainsolutions php /var/www/html/bin/opensrs-probe.php
+docker exec domainsolutions php /var/www/html/bin/opensrs-probe.php --lookup --check-ip
 ```
 
+Run it from the **same host/container that runs the sync**: the `egress IP` it
+prints is the address OpenSRS sees. A reverse proxy in front of the app does not
+affect this call (it is outbound), but a forward proxy configured through
+`HTTPS_PROXY`/`ALL_PROXY` does - the probe lists those variables and libcurl uses
+them by default, and such a proxy can also rewrite or drop the `X-Username` and
+`X-Signature` headers.
+
 OpenSRS answers with HTTP 200 even on failure, so always read `is_success` and
-`response_code`:
+`response_code`; `reply object: AUTHENTICATE` means the call never reached your
+command:
 
 | Code | Meaning | Usual cause |
 | --- | --- | --- |
-| 400 | `Could not get credentials for reseller X` / `Access denied: invalid IP address` | Wrong `OPENSRS_USERNAME`, or the server IP is not whitelisted |
+| 400 | `Could not get credentials for reseller X` | `OPENSRS_USERNAME` is not the reseller username (use the panel login, e.g. `ivancarlos`, not `user@example.com`) |
+| 400 | `Access denied: invalid IP address` | The printed `egress IP` is not covered by Account Settings > IP Access Rules (live host only) |
+| 401 | `Authentication Failed` | The reseller exists but the signature did not verify: the API key does not belong to that username (wrong environment, regenerated key, or a key from another profile) |
 | 410 | Reseller authentication error | API key or username rejected |
-| 415 | Registrant (end-user) authentication error | OpenSRS did not accept the reseller signature: the API key does not match the username (typically a **test** key against the **live** host), or the key/username carries stray whitespace |
+| 415 | `Authentication Error.` | Official meaning: "Registrant (end-user) authentication error. Invalid Password supplied." - the credential resolved to an **end-user/registrant** instead of a reseller, so `OPENSRS_USERNAME` is an email, a sub-user or a domain-customer login, not the reseller login that owns the key |
+| 460 | `Missing X-Username: header` / `Missing X-Signature: header` | The request left without credentials (empty env values, or a proxy stripped the headers) |
 | 465 | Invalid data | Malformed request attribute |
+
+Measured against both XCP hosts: an unknown username (email, or a value with a
+trailing space) answers `400 Could not get credentials for reseller X.`; a known
+reseller with a wrong key, an uppercase key, or a signature computed over other
+bytes all answer `401 Authentication Failed`. `415` is the *registrant* variant
+of that check, so it means OpenSRS resolved `X-Username` to an end-user account.
+
+The official response-code table says the same in its own words: `410` is
+"Reseller authentication error" and `415` is "Registrant (end-user)
+authentication error. Invalid Password supplied."
+([codes](https://domains.opensrs.guide/docs/codes.md)); `401` and `460` are the
+texts both hosts actually return and are not listed there.
+
+### Signature
+
+XCP has no API-key header: every POST carries `X-Username` plus `X-Signature`,
+the double MD5 of the exact body being sent:
+
+```text
+X-Signature = md5( md5( body + api_key ) + api_key )      # lowercase hex, 32 chars
+```
+
+That is the line the official quick-start ships
+(`md5(md5($xml . $api_key) . $api_key)`,
+[quickstart](https://domains.opensrs.guide/docs/quickstart));
+`OpenSrsRegistrar::request()` and `bin/opensrs-probe.php` implement it
+identically, so the adapter already hashes the plain key for you:
+
+* `.env` holds the **plain** key - `OPENSRS_API_KEY=...`, or
+  `OPENSRS_API_KEY_FILE=/run/secrets/opensrs_key`. Nothing is stored encrypted,
+  and a pre-computed signature does not belong in `.env`: it would cover other
+  bytes and only fail.
+* Test and live environments issue **different keys** for the same username.
+* Credentials are `trim()`ed before signing, so a trailing space from an editor
+  cannot change the digest - the remaining value must still be the panel login
+  and the key of that profile.
+* The digest covers the bytes actually POSTed. Re-indenting the XML, adding a
+  newline or an HTTP layer appending a NULL changes it; the OpenSRS
+  [troubleshooting guide](https://domains.opensrs.guide/docs/troubleshooting)
+  lists those three cases (plus uppercase hex) as the usual suspects.
+
+`--sign-only` prints the three values needed to compare with another client and
+sends nothing. `--body-out=` stores the exact signed bytes (copying the body out
+of a terminal appends a newline, which changes the digest) and `--body-file=`
+re-signs bytes captured elsewhere:
+
+```bash
+php bin/opensrs-probe.php --sign-only --body-out=/tmp/body.xml   # 3 hashes, no request
+php bin/opensrs-probe.php --sign-only --body-file=/tmp/body.xml  # sign captured bytes, don't send
+php bin/opensrs-probe.php --body-file=/tmp/body.xml              # sign and POST those exact bytes
+```
+
+`/tmp/body.xml` is then the file to feed the client on the other platform; both
+sides must print the same `first md5` and `X-Signature`.
+
+A documented self-test for a local MD5 implementation is
+`md5('ConnecttoOpenSRSviaSSL') = e787cc1d1951dfec4827cede7b1a0933`;
+`tests/run.php` pins that vector and a frozen signature for the `type=list`
+body, so a refactor cannot silently change what gets signed.
 
 Checklist, in order:
 
-1. `php bin/opensrs-probe.php --lookup` - an `is_success=1` reply (or code 210/211)
-   proves username, signature, TLS and the IP allow-list are correct, so only the
-   `type=list` payload can be at fault.
-2. Test and live are separate environments with **different API keys**. Run
-   `--endpoint=https://horizon.opensrs.net:55443` with the same credentials: if the
-   test host accepts them, the key belongs to the test environment.
-3. Look at the `WARNING` lines - trailing spaces, CRLF from a Windows-edited
-   `.env`, or surrounding quotes all break the signature. The adapter trims
-   credentials before signing, but the value itself still has to be correct.
-4. Confirm the server public IP is listed under manage.opensrs.com > Account
-   Settings > IP Access Rules, and that outbound TCP 55443 is allowed (the probe
-   reports `HTTP status: 0` when it cannot connect).
-5. Compare the printed body with the OpenSRS `get domain` example; the signature
+1. Read the `-- response --` block: `HTTP status: 0` is a network problem
+   (outbound TCP 55443 blocked, DNS, proxy), not an authentication problem.
+   `docker exec domainsolutions php -r 'var_dump((bool) fsockopen("rr-n1-tor.opensrs.net", 55443, $e, $s, 5));'`
+   must print `true`.
+2. `--lookup` - an `is_success=1` reply (or 210/211) proves username, signature,
+   TLS and the IP allow-list are correct, so only the `type=list` payload can be
+   at fault.
+3. Credentials: the API key comes from Reseller Control Panel > Account Settings >
+   API tab, of the **same profile** as the username. Test and live are separate
+   environments with different keys, so a key that fails on both usually belongs
+   to a different profile/sub-user.
+4. Look at the `WARNING` lines - an email-style username, trailing spaces, CRLF
+   from a Windows-edited `.env`, or surrounding quotes all break authentication.
+   The adapter trims credentials before signing, but the value must still be
+   correct. After editing `docker/.env` recreate the container with
+   `docker compose up -d`; `restart` keeps the old environment.
+5. Whitelist the `egress IP` printed by `--check-ip` (live host only), then re-run
+   `--lookup`; a proxy or NAT device in front of the server changes the address
+   OpenSRS sees, not the server's own IP.
+6. Compare the printed body with the OpenSRS `get domain` example; the signature
    covers these exact bytes, so the adapter must send what it signed.
+   `--sign-only` prints `body bytes`, `md5(body + key)` and `X-Signature` for the
+   same payload without sending anything - the quickest way to diff against a
+   client that works (see [Signature](#signature)).
 
 ## Error handling
 
