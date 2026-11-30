@@ -1,3 +1,10 @@
+# [8.4.0](https://github.com/ivancarlosti/domainsolutions/compare/v8.3.1...v8.4.0) (2026-11-30)
+
+
+### Features
+
+* **opensrs:** build both envelope layouts so signatures are reproducible ([bbb3d0e](https://github.com/ivancarlosti/domainsolutions/commit/bbb3d0e22343581d33505671817528e8f5cef347))
+
 ## [8.3.1](https://github.com/ivancarlosti/domainsolutions/compare/v8.3.0...v8.3.1) (2026-11-30)
 
 # [8.3.0](https://github.com/ivancarlosti/domainsolutions/compare/v8.2.6...v8.3.0) (2026-11-30)
