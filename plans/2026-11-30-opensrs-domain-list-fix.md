@@ -161,3 +161,17 @@ layout with a hash from another proves nothing; only re-signing the *same* bytes
 key (no real key is stored), together with the variants that must diverge: one
 MD5 round, `md5(body)` only, uppercase first digest, appended newline and extra
 indentation.
+
+The same account therefore has several correct signatures, one per body:
+
+| body | bytes | signature (same key) |
+|---|---|---|
+| pretty `LOOKUP a.nu` (reference client) | 521 | `aa290fdc62ad068c25fafc250e73c5e9` |
+| compact `LOOKUP a.nu` (adapter format) | 381 | different, also valid |
+| compact `GET type=list` (probe default / sync) | 505 | `f8a7f9b82eee90cb69d56285861189dd` |
+
+The last value was reported as "the PHP signature" and looked wrong only because
+it was compared with the first: both are `md5(md5(body . key) . key)` over
+different bytes. `bin/opensrs-probe.php --lookup=a.nu --pretty --sign-only` now
+emits the 521-byte layout, so it reproduces `aa290fdc...` directly with the real
+key, and `--pretty` is documented as a layout switch rather than a fix.

@@ -112,19 +112,8 @@ final class OpenSrsRegistrar extends AbstractRegistrar
      */
     private function request(array $attributes): array
     {
-        $xml = '<?xml version="1.0" encoding="UTF-8"?>' .
-            '<!DOCTYPE OPS_envelope SYSTEM "ops.dtd">' .
-            '<OPS_envelope><header><version>0.9</version></header><body><data_block><dt_assoc>' .
-            '<item key="protocol">XCP</item>' .
-            '<item key="action">GET</item>' .
-            '<item key="object">DOMAIN</item>' .
-            '<item key="attributes"><dt_assoc>';
-        foreach ($attributes as $key => $value) {
-            $xml .= '<item key="' . $this->escape((string) $key) . '">' . $this->escape((string) $value) . '</item>';
-        }
-        $xml .= '</dt_assoc></item></dt_assoc></data_block></body></OPS_envelope>';
-
-        // OpenSRS authenticates with md5(md5(body . key) . key), not an API key header.
+        // OpenSRS authenticates with md5(md5(body . key) . key) over the exact bytes POSTed.
+        $xml = OpenSrsEnvelope::compact('GET', $attributes);
         $apiKey = $this->apiKey();
         $signature = md5(md5($xml . $apiKey) . $apiKey);
 
@@ -270,11 +259,6 @@ final class OpenSrsRegistrar extends AbstractRegistrar
         }
 
         return array_values(array_unique($names));
-    }
-
-    private function escape(string $value): string
-    {
-        return htmlspecialchars($value, ENT_XML1 | ENT_QUOTES);
     }
 
     private function xmlValue(SimpleXMLElement $node): mixed

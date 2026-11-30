@@ -157,7 +157,15 @@ re-signs bytes captured elsewhere:
 php bin/opensrs-probe.php --sign-only --body-out=/tmp/body.xml   # 3 hashes, no request
 php bin/opensrs-probe.php --sign-only --body-file=/tmp/body.xml  # sign captured bytes, don't send
 php bin/opensrs-probe.php --body-file=/tmp/body.xml              # sign and POST those exact bytes
+php bin/opensrs-probe.php --lookup=a.nu --pretty --sign-only     # reference client's 521-byte layout
 ```
+
+The default run signs the `GET DOMAIN type=list` body the sync posts (505 bytes);
+`--lookup` signs a compact `LOOKUP` (381 bytes); `--lookup=<domain> --pretty`
+signs the 521-byte indented `LOOKUP` used by the common reference clients. Those
+three signatures are different and each is correct for its own bytes, so never
+carry one hash across modes: a `type=list` value and a `LOOKUP` value from the
+same account are not supposed to agree.
 
 `/tmp/body.xml` is then the file to feed the client on the other platform; both
 sides must print the same `first md5` and `X-Signature`.
@@ -205,7 +213,9 @@ Checklist, in order:
    covers these exact bytes, so the adapter must send what it signed.
    `--sign-only` prints `body bytes`, `md5(body + key)` and `X-Signature` for the
    same payload without sending anything - the quickest way to diff against a
-   client that works (see [Signature](#signature)).
+   client that works (see [Signature](#signature)). Match its action **and** its
+   layout first (`--lookup=<domain> --pretty`), because a hash from a different
+   body can never agree, even when both are correct.
 
 ## Error handling
 

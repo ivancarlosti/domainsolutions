@@ -9,6 +9,7 @@ declare(strict_types=1);
  * Usage:
  *   php bin/opensrs-probe.php                          # same type=list call the sync makes
  *   php bin/opensrs-probe.php --lookup                 # official minimal LOOKUP payload
+ *   php bin/opensrs-probe.php --lookup=a.nu --pretty   # LOOKUP in the reference client's layout
  *   php bin/opensrs-probe.php --domain=example.com     # add the `domain` attribute
  *   php bin/opensrs-probe.php --endpoint=https://horizon.opensrs.net:55443
  *   php bin/opensrs-probe.php --sign-only              # print the signature, send nothing
@@ -91,21 +92,11 @@ function probe_value_warnings(string $raw, string $label): array
 /**
  * @param array<string, scalar> $attributes
  */
-function probe_envelope(string $action, array $attributes): string
+function probe_envelope(string $action, array $attributes, bool $pretty = false): string
 {
-    $xml = '<?xml version="1.0" encoding="UTF-8"?>' .
-        '<!DOCTYPE OPS_envelope SYSTEM "ops.dtd">' .
-        '<OPS_envelope><header><version>0.9</version></header><body><data_block><dt_assoc>' .
-        '<item key="protocol">XCP</item>' .
-        '<item key="action">' . $action . '</item>' .
-        '<item key="object">DOMAIN</item>' .
-        '<item key="attributes"><dt_assoc>';
-    foreach ($attributes as $key => $value) {
-        $xml .= '<item key="' . htmlspecialchars((string) $key, ENT_XML1 | ENT_QUOTES) . '">'
-            . htmlspecialchars((string) $value, ENT_XML1 | ENT_QUOTES) . '</item>';
-    }
-
-    return $xml . '</dt_assoc></item></dt_assoc></data_block></body></OPS_envelope>';
+    return $pretty
+        ? \DomainSolutions\Registrar\OpenSrsEnvelope::pretty($action, $attributes)
+        : \DomainSolutions\Registrar\OpenSrsEnvelope::compact($action, $attributes);
 }
 
 /**
@@ -254,16 +245,19 @@ function probe_signature_report(
     return $lines;
 }
 
-$options = getopt('', ['help', 'lookup::', 'domain::', 'endpoint::', 'check-ip', 'sign-only', 'body-file::', 'body-out::']);
+$options = getopt('', ['help', 'lookup::', 'domain::', 'endpoint::', 'check-ip', 'sign-only', 'pretty', 'body-file::', 'body-out::']);
 if (isset($options['help'])) {
     probe_out([
         'Usage: php bin/opensrs-probe.php [--lookup[=domain]] [--domain=domain] [--endpoint=url]',
-        '                                 [--check-ip] [--sign-only] [--body-file=path] [--body-out=path]',
+        '                                 [--pretty] [--check-ip] [--sign-only]',
+        '                                 [--body-file=path] [--body-out=path]',
         '',
         '  (no flags)      send the same action=GET / type=list request the sync uses',
         '  --lookup[=d]    send the minimal LOOKUP payload from the OpenSRS quick-start',
         '  --domain=d      include an <item key="domain">d</item> attribute',
         '  --endpoint=url  override OPENSRS_API_URL (e.g. the horizon test host)',
+        '  --pretty        indent the envelope like the reference clients do (changes the bytes,',
+        '                  so the signature changes too); use it to reproduce their signature',
         '  --check-ip      also print the public egress IP to compare with IP Access Rules',
         '  --sign-only     print md5(body+key) and X-Signature for the payload and exit',
         '  --body-file=p   sign (and send, unless --sign-only) the bytes of file p verbatim',
@@ -303,6 +297,7 @@ if (str_contains($username, '@')) {
 
 $isLookup = array_key_exists('lookup', $options);
 $signOnly = array_key_exists('sign-only', $options);
+$pretty = array_key_exists('pretty', $options);
 $bodyFile = isset($options['body-file']) && is_string($options['body-file']) && $options['body-file'] !== ''
     ? $options['body-file']
     : null;
@@ -322,8 +317,8 @@ if ($bodyFile !== null) {
     }
     $action = '(from --body-file)';
     $mode = 'custom body from ' . $bodyFile;
-    if ($isLookup || $domain !== null) {
-        $warnings[] = '--body-file overrides --lookup and --domain: only the bytes of ' . $bodyFile . ' are signed and sent.';
+    if ($isLookup || $domain !== null || $pretty) {
+        $warnings[] = '--body-file overrides --lookup, --domain and --pretty: only the bytes of ' . $bodyFile . ' are signed and sent.';
     }
 } else {
     if ($isLookup) {
@@ -346,8 +341,9 @@ if ($bodyFile !== null) {
         }
     }
 
-    $body = probe_envelope($action, $attributes);
-    $mode = $isLookup ? 'LOOKUP (credential check)' : 'GET DOMAIN type=list (same as sync)';
+    $body = probe_envelope($action, $attributes, $pretty);
+    $layout = $pretty ? 'pretty layout' : 'compact layout';
+    $mode = ($isLookup ? 'LOOKUP (credential check)' : 'GET DOMAIN type=list (same as sync)') . ', ' . $layout;
 }
 
 $signature = md5(md5($body . $apiKey) . $apiKey);
@@ -473,6 +469,8 @@ if ($hints !== []) {
         '   Prints body bytes, md5(body + key) and X-Signature without sending anything, and',
         '   writes the exact signed bytes: compare those three values with the client that',
         '   works, or re-sign bytes captured from it with --sign-only --body-file=/tmp/body.xml.',
+        '   Add --lookup=<domain> --pretty to reproduce a reference client\'s indented layout;',
+        '   hashes from different layouts never match, even when both are correct.',
         '4. After editing .env run `docker compose up -d` (a restart keeps the old environment),',
         '   then repeat step 1 inside the container:',
         '   docker exec domainsolutions php /var/www/html/bin/opensrs-probe.php --lookup --check-ip',

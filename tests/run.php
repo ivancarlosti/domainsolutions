@@ -26,6 +26,7 @@ use DomainSolutions\Registrar\Domain101Registrar;
 use DomainSolutions\Registrar\DomainStatus;
 use DomainSolutions\Registrar\EnomRegistrar;
 use DomainSolutions\Registrar\OpenProviderRegistrar;
+use DomainSolutions\Registrar\OpenSrsEnvelope;
 use DomainSolutions\Registrar\OpenSrsRegistrar;
 use DomainSolutions\Security\Crypto;
 
@@ -293,6 +294,20 @@ XML;
     checkTrue(
         $reindented !== $body && md5(md5($reindented . $key) . $key) !== $signature,
         'extra indentation must not match'
+    );
+
+    // The builder used by the adapter and the probe must reproduce both layouts
+    // exactly: `pretty()` is the reference client's 521 bytes, `compact()` is the
+    // 381 bytes the adapter posts. Signing either one with the other's body is the
+    // mistake that made two correct clients look like they disagreed.
+    checkSame($body, OpenSrsEnvelope::pretty('LOOKUP', ['domain' => 'a.nu']), 'pretty() must match the reference bytes');
+    $compact = OpenSrsEnvelope::compact('LOOKUP', ['domain' => 'a.nu']);
+    checkSame(381, strlen($compact), 'compact() LOOKUP size changed');
+    checkSame('89251489c00ade3fb2db8039b595c035', md5($compact), 'compact() LOOKUP body md5 changed');
+    checkTrue($compact !== $body, 'the compact and pretty layouts must differ');
+    checkTrue(
+        md5(md5($compact . $key) . $key) !== md5(md5($body . $key) . $key),
+        'a signature cannot be carried across layouts'
     );
 });
 
