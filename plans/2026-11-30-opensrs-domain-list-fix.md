@@ -175,3 +175,56 @@ it was compared with the first: both are `md5(md5(body . key) . key)` over
 different bytes. `bin/opensrs-probe.php --lookup=a.nu --pretty --sign-only` now
 emits the 521-byte layout, so it reproduces `aa290fdc...` directly with the real
 key, and `--pretty` is documented as a layout switch rather than a fix.
+
+## Register-side audit of the n8n `SW_REGISTER` workflow (2026-11-30)
+
+The same workflow that produced the working `LOOKUP` also builds and signs a
+domain registration. Its Code node uses `md5(md5(xmlBody + apiKey) + apiKey)`
+with `digest('hex')`, so the formula is the same one the adapter implements.
+Verified rather than assumed:
+
+- The template (nested `contact_set` / `nameserver_list`, eNom-style DNS names)
+  parses as well-formed XML with representative data: 2384 bytes in the probe's
+  layout.
+- Signing that exact string in Node and in PHP produced identical values, with
+  multibyte data in the payload: 568 bytes, `first md5 2822daac…`,
+  `X-Signature edad3b39…` on both sides. UTF-8 handling matches, so
+  `Buffer.byteLength(body, 'utf8')` is the correct byte count (the same body is
+  968 characters but 970 bytes once `São Paulo` is present).
+
+Hazards found around the hash, all of which keep the math correct while the
+request still fails:
+
+1. **Body re-encoding.** A JSON body type wraps the XML in quotes and escapes
+   newlines, so the posted bytes differ from the signed ones. The HTTP Request
+   node must use Body Content Type `Raw`.
+2. **Manual `Content-Length`.** The node computes it from what it sends; a header
+   built from `registerContentLength` can disagree and truncate the body.
+3. **Unescaped values.** `Silva & Souza` makes the envelope invalid
+   (`xmlParseEntityRef: no name`), which OpenSRS answers as `465 Invalid data`.
+   The signature still matches, so this is easily misread as a signing bug.
+4. **`$input.first()`** applies the first item's body to every item of a batch.
+5. **Sensitive output.** `...item` re-emits `opensrs_api_key`, and
+   `registerXmlBody` carries registrant PII and a hardcoded `reg_password`; both
+   persist in the execution history.
+6. **Nameservers.** `dns1/dns2.name-services.com` belong to eNom, not OpenSRS.
+
+Follow-up implemented with this audit:
+
+- `bin/opensrs-probe.php --expect=<hex>`: prints `expected … (MATCH|MISMATCH)`,
+  exits `0`/`1`, and refuses to POST when a real send was requested and the
+  computed signature differs. This makes the "same bytes?" comparison scriptable
+  instead of visual.
+- `docs/registrars.md`: new `Registering from n8n (SW_REGISTER)` subsection with
+  the transport rules, the escaping rule and the `md5(body)` ↔ `--body-file`
+  verification loop.
+
+Risks:
+
+- `md5(body)` is key-independent and safe to log, but `registerXmlBody` is not:
+  it contains registrant data and the registry password, so it must not be pasted
+  into tickets or docs.
+- `--expect` compares a signature this tool computed with a value supplied by the
+  caller; it proves the bytes and key agree, not that OpenSRS accepted them. A
+  `401`/`415` after a `MATCH` is still a credential-resolution problem.
+

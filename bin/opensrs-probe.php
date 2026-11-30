@@ -14,6 +14,7 @@ declare(strict_types=1);
  *   php bin/opensrs-probe.php --endpoint=https://horizon.opensrs.net:55443
  *   php bin/opensrs-probe.php --sign-only              # print the signature, send nothing
  *   php bin/opensrs-probe.php --sign-only --body-file=body.xml
+ *   php bin/opensrs-probe.php --sign-only --body-file=body.xml --expect=<hex>
  *
  * The API key is never printed; only its length and character class are shown.
  */
@@ -193,7 +194,8 @@ function probe_hints(?string $code, string $text): array
  * OpenSRS authenticates with two MD5 rounds over the exact body that is POSTed:
  * md5(md5(body . api_key) . api_key), lowercase hex. Printing both digests lets
  * a signature produced by another client be compared byte for byte, while the
- * key itself stays hidden.
+ * key itself stays hidden. `--expect` turns that comparison into an exit code so
+ * a script can assert a known-good signature instead of eyeballing hex.
  *
  * @param list<string> $warnings
  * @return list<string>
@@ -204,10 +206,12 @@ function probe_signature_report(
     string $mode,
     string $username,
     array $warnings,
-    ?string $bodyOut = null
+    ?string $bodyOut = null,
+    ?string $expect = null
 ): array
 {
     $first = md5($body . $apiKey);
+    $signature = md5($first . $apiKey);
     $lines = [
         '== OpenSRS signature (nothing sent) ==',
         'algorithm     : md5(md5(body . api_key) . api_key), lowercase hex, 32 chars',
@@ -217,8 +221,11 @@ function probe_signature_report(
         'body bytes    : ' . strlen($body),
         'body md5      : ' . md5($body),
         'first md5     : ' . $first,
-        'X-Signature   : ' . md5($first . $apiKey),
+        'X-Signature   : ' . $signature,
     ];
+    if ($expect !== null) {
+        $lines[] = 'expected      : ' . $expect . ' (' . ($expect === $signature ? 'MATCH' : 'MISMATCH') . ')';
+    }
     if ($bodyOut !== null) {
         $lines[] = 'body file     : ' . $bodyOut . ' (exact bytes, no trailing newline)';
     }
@@ -232,6 +239,16 @@ function probe_signature_report(
     $lines[] = 'A reference client that posts a differently formatted envelope produces different';
     $lines[] = 'values and is still correct: only the same bytes can be compared, so re-sign';
     $lines[] = 'captured bytes with --body-file= instead of comparing two layouts.';
+    if ($expect !== null) {
+        $lines[] = '';
+        $lines[] = $expect === $signature
+            ? 'MATCH: these bytes and this key reproduce the expected signature.'
+            : 'MISMATCH: the algorithm ran, but over different bytes or a different key.';
+        if ($expect !== $signature) {
+            $lines[] = 'Compare `body md5` and `body bytes` with the client that computed the expected';
+            $lines[] = 'value: if they differ, the request differs (layout or content), not the formula.';
+        }
+    }
     $lines[] = '';
     $lines[] = 'Compare with a client that works. Use --body-out=body.xml to store the exact';
     $lines[] = 'bytes (copying the body below through a shell adds a trailing newline):';
@@ -245,12 +262,12 @@ function probe_signature_report(
     return $lines;
 }
 
-$options = getopt('', ['help', 'lookup::', 'domain::', 'endpoint::', 'check-ip', 'sign-only', 'pretty', 'body-file::', 'body-out::']);
+$options = getopt('', ['help', 'lookup::', 'domain::', 'endpoint::', 'check-ip', 'sign-only', 'pretty', 'body-file::', 'body-out::', 'expect::']);
 if (isset($options['help'])) {
     probe_out([
         'Usage: php bin/opensrs-probe.php [--lookup[=domain]] [--domain=domain] [--endpoint=url]',
         '                                 [--pretty] [--check-ip] [--sign-only]',
-        '                                 [--body-file=path] [--body-out=path]',
+        '                                 [--body-file=path] [--body-out=path] [--expect=hex]',
         '',
         '  (no flags)      send the same action=GET / type=list request the sync uses',
         '  --lookup[=d]    send the minimal LOOKUP payload from the OpenSRS quick-start',
@@ -262,6 +279,8 @@ if (isset($options['help'])) {
         '  --sign-only     print md5(body+key) and X-Signature for the payload and exit',
         '  --body-file=p   sign (and send, unless --sign-only) the bytes of file p verbatim',
         '  --body-out=p    write the signed bytes to p verbatim, to feed --body-file or node',
+        '  --expect=hex    assert the computed signature equals hex; MATCH exits 0, MISMATCH 1,',
+        '                  and a mismatching run sends nothing',
     ]);
 
     exit(0);
@@ -279,6 +298,16 @@ $apiKey = trim($rawKey);
 if ($username === '' || $apiKey === '') {
     probe_out(['OPENSRS_USERNAME and OPENSRS_API_KEY must both be set (env or *_FILE secret).'], true);
     exit(2);
+}
+
+$expect = null;
+if (isset($options['expect']) && is_string($options['expect'])) {
+    $expectRaw = trim($options['expect']);
+    if (preg_match('/^[0-9a-fA-F]{32}$/', $expectRaw) !== 1) {
+        probe_out(['--expect: the expected signature must be 32 hex characters, got "' . $expectRaw . '".'], true);
+        exit(2);
+    }
+    $expect = strtolower($expectRaw);
 }
 
 $warnings = array_merge(
@@ -360,8 +389,20 @@ if ($bodyOut !== null) {
 }
 
 if ($signOnly) {
-    probe_out(probe_signature_report($body, $apiKey, $mode, $username, $warnings, $bodyOut));
-    exit(0);
+    probe_out(probe_signature_report($body, $apiKey, $mode, $username, $warnings, $bodyOut, $expect));
+    exit($expect === null || $expect === $signature ? 0 : 1);
+}
+
+if ($expect !== null && $expect !== $signature) {
+    probe_out([
+        '',
+        '--expect: MISMATCH, nothing was sent --',
+        'expected      : ' . $expect,
+        'computed      : ' . $signature,
+        'The formula ran; the body or the key differs from the run that produced the expected',
+        'value. Re-sign its exact bytes with --sign-only --body-file= and compare `body md5`.',
+    ], true);
+    exit(1);
 }
 
 $headers = [
@@ -471,6 +512,7 @@ if ($hints !== []) {
         '   works, or re-sign bytes captured from it with --sign-only --body-file=/tmp/body.xml.',
         '   Add --lookup=<domain> --pretty to reproduce a reference client\'s indented layout;',
         '   hashes from different layouts never match, even when both are correct.',
+        '   Add --expect=<signature> to turn the comparison into an exit code (MATCH 0, MISMATCH 1).',
         '4. After editing .env run `docker compose up -d` (a restart keeps the old environment),',
         '   then repeat step 1 inside the container:',
         '   docker exec domainsolutions php /var/www/html/bin/opensrs-probe.php --lookup --check-ip',

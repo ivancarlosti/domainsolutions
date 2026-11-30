@@ -160,6 +160,16 @@ php bin/opensrs-probe.php --body-file=/tmp/body.xml              # sign and POST
 php bin/opensrs-probe.php --lookup=a.nu --pretty --sign-only     # reference client's 521-byte layout
 ```
 
+`--expect=<hex>` turns that comparison into an exit code instead of a value to
+read: it prints `expected … (MATCH|MISMATCH)`, exits `0`/`1`, and when a real
+send was requested it refuses to POST anything on a mismatch. That is what a CI
+step or a wrapper script should assert:
+
+```bash
+php bin/opensrs-probe.php --sign-only --body-file=/tmp/body.xml \
+  --expect=aa290fdc62ad068c25fafc250e73c5e9
+```
+
 The default run signs the `GET DOMAIN type=list` body the sync posts (505 bytes);
 `--lookup` signs a compact `LOOKUP` (381 bytes); `--lookup=<domain> --pretty`
 signs the 521-byte indented `LOOKUP` used by the common reference clients. Those
@@ -216,6 +226,50 @@ Checklist, in order:
    client that works (see [Signature](#signature)). Match its action **and** its
    layout first (`--lookup=<domain> --pretty`), because a hash from a different
    body can never agree, even when both are correct.
+
+### Registering from n8n (`SW_REGISTER`)
+
+A registration workflow that builds the envelope in a Code node and posts it with
+an HTTP Request node needs no special formula: `md5(md5(xmlBody + apiKey) +
+apiKey)` over that exact string is correct. Its two-space, `standalone='no'`
+layout is the same shape `OpenSrsEnvelope::pretty()` produces, and the template
+is well-formed as long as the values are escaped. The failures come from the
+transport, and each one leaves the hash mathematically correct while the request
+is still rejected:
+
+* **Send raw bytes.** In the HTTP Request node use Body Content Type `Raw` with
+  `{{ $json.registerXmlBody }}`. A JSON body wraps the string in quotes and
+  escapes the newlines, so the bytes OpenSRS verifies are not the bytes that were
+  signed.
+* **Do not set `Content-Length` yourself.** The HTTP node derives it from what it
+  sends; a header computed separately can disagree as soon as the body changes.
+  `Buffer.byteLength(body, 'utf8')` is the right value to log (registration data
+  is multibyte: the same body is 968 characters but 970 bytes) - just not the
+  right header to set.
+* **Escape before interpolating.** A registrant value such as `Silva & Souza`
+  makes the XML invalid (`xmlParseEntityRef: no name`); OpenSRS answers `465
+  Invalid data` even though the signature matched, which looks like a signing
+  bug. Escape `&`, `<`, `>` and `"` in every value.
+* **Map the batch.** `$input.first()` signs the first item's body for every item;
+  use `$input.all()`.
+* **Do not leak the key or the body.** `...item` re-emits `opensrs_api_key`, and
+  `registerXmlBody` contains registrant PII plus `reg_password`; both are kept in
+  the n8n execution history and shown in the UI.
+* `dns1/dns2.name-services.com` are eNom nameservers: correct only if that
+  customer's DNS is actually hosted there.
+
+To compare n8n with this repository, log `md5(body)` next to the signature in the
+Code node (it is key-independent) and run the probe on the captured bytes:
+
+```bash
+docker exec domainsolutions php /var/www/html/bin/opensrs-probe.php \
+  --sign-only --body-file=/tmp/register.xml --expect=<registerSignature>
+```
+
+Matching `body bytes` and `body md5` prove both clients signed the same request;
+`--expect` then reports `MATCH` and exits `0`. A different `body md5` means the
+request differs (layout or content), not the formula - re-sign the captured bytes
+rather than comparing two hashes that cover different bodies.
 
 ## Error handling
 

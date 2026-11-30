@@ -459,6 +459,42 @@ test('curl client emits no deprecation notices', function (): void {
     checkSame([], $deprecations, 'deprecation notices');
 });
 
+$runProbe = static function (string $args): array {
+    $output = [];
+    $code = 0;
+    exec(
+        escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg(dirname(__DIR__) . '/bin/opensrs-probe.php') . ' ' . $args . ' 2>&1',
+        $output,
+        $code
+    );
+
+    return [$code, implode("\n", $output)];
+};
+
+test('--expect makes a signature comparison fail loudly', function () use ($runProbe): void {
+    [$code, $out] = $runProbe('--sign-only --lookup=a.nu --pretty --expect=E63D4FC53653FE6BF77F30F6A3C38FE7');
+    checkSame(0, $code, "a MATCH must exit 0:\n" . $out);
+    checkTrue(str_contains($out, '(MATCH)'), 'MATCH must be printed');
+    checkTrue(
+        str_contains($out, 'X-Signature   : e63d4fc53653fe6bf77f30f6a3c38fe7'),
+        'the expected value must be compared against the pretty LOOKUP vector'
+    );
+
+    [$code, $out] = $runProbe('--sign-only --lookup=a.nu --pretty --expect=00000000000000000000000000000000');
+    checkSame(1, $code, 'a MISMATCH must exit 1');
+    checkTrue(str_contains($out, '(MISMATCH)'), 'MISMATCH must be printed');
+
+    // The guard runs before the request: a wrong expectation must never reach the
+    // network, even when --sign-only was not passed.
+    [$code, $out] = $runProbe('--lookup=a.nu --pretty --endpoint=http://127.0.0.1:1 --expect=00000000000000000000000000000000');
+    checkSame(1, $code, 'a mismatching send must exit 1');
+    checkTrue(str_contains($out, 'nothing was sent'), 'the mismatching send must say it sent nothing');
+
+    [$code, $out] = $runProbe('--sign-only --expect=not-a-signature');
+    checkSame(2, $code, 'a malformed --expect value must exit 2');
+    checkTrue(str_contains($out, '32 hex characters'), 'the malformed value must be explained');
+});
+
 $ssoOutput = [];
 $ssoCode = 0;
 exec(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg(__DIR__ . '/sso_helpers_test.php') . ' 2>&1', $ssoOutput, $ssoCode);
