@@ -108,7 +108,9 @@ define('ENOM_PW', (string) ds_env('ENOM_PW', ''));
 define('ENOM_API_URL', ds_env('ENOM_API_URL', 'https://reseller.enom.com/interface.asp'));
 define('OPENSRS_USERNAME', (string) ds_env('OPENSRS_USERNAME', ''));
 define('OPENSRS_API_KEY', (string) ds_env('OPENSRS_API_KEY', ''));
-define('OPENSRS_API_URL', ds_env('OPENSRS_API_URL', 'https://horizon.opensrs.net:55443'));
+// OpenSRS: rr-n1-tor is the live RWI endpoint (requires IP whitelisting);
+// horizon.opensrs.net is the test environment and never sees live domains.
+define('OPENSRS_API_URL', ds_env('OPENSRS_API_URL', 'https://rr-n1-tor.opensrs.net:55443'));
 define('OPENPROVIDER_USERNAME', (string) ds_env('OPENPROVIDER_USERNAME', ''));
 define('OPENPROVIDER_PASSWORD', (string) ds_env('OPENPROVIDER_PASSWORD', ''));
 define('OPENPROVIDER_API_URL', ds_env('OPENPROVIDER_API_URL', 'https://api.openprovider.eu'));

@@ -8,11 +8,11 @@ which fields a provider actually returns.
 | Capability | ENOM | OpenSRS | OpenProvider | 101Domain |
 | --- | --- | --- | --- | --- |
 | Domain list | Yes | Yes | Yes | Yes |
-| Expiry | Yes | If returned | Yes | Yes |
-| Auto-renew | - | If returned | Yes | Yes |
-| Transfer lock | - | If returned | Yes | Derived |
-| Nameservers | - | If returned | Yes | Yes |
-| Status | Yes | Yes | Yes | Yes |
+| Expiry | Yes | Yes | Yes | Yes |
+| Auto-renew | - | Yes | Yes | Yes |
+| Transfer lock | - | Yes | Yes | Derived |
+| Nameservers | - | - | Yes | Yes |
+| Status | Yes | Derived | Yes | Yes |
 | Maturity | stable | stable | stable | beta |
 
 Fields a provider does not expose are shown as `—`. The normalized `status` is:
@@ -52,8 +52,15 @@ syncs one provider.
 
 * **ENOM** - `GetDomains` is requested as XML via POST. The adapter reads
   `DomainName`, `SLD`/`TLD`, expiry and status when present.
-* **OpenSRS** - `GET_DOMAINS_LIST` uses the XCP OPS envelope. The XML response is
-  normalized into associative arrays; only returned fields populate the domain.
+* **OpenSRS** - the live RWI host `rr-n1-tor.opensrs.net:55443` is the default
+  (`horizon.opensrs.net` is the test environment). Requests use the XCP OPS
+  envelope with `action=GET`, `object=DOMAIN` and `attributes.type=list`,
+  authenticated with `X-Username` plus `X-Signature`
+  (`md5(md5(body . api_key) . api_key)`). `domain_list` and `ext_results` are
+  merged per page (`limit=100`, `page` starts at 0, `remainder` drives
+  pagination) and normalized into associative arrays. Only returned fields
+  populate the domain, and `is_success=0` is reported as an error instead of an
+  empty list. Live accounts must whitelist the server IP in the OpenSRS panel.
 * **OpenProvider** - `POST /v1/auth/login` obtains a bearer token, then
   `GET /v1/domains` is paginated.
 * **101Domain** - `GET /v1/domains?page=&per_page=` is paginated and limited to 50

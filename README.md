@@ -145,7 +145,7 @@ See [docs/ddns.md](docs/ddns.md) and [docs/api.md](docs/api.md).
 | Provider | List | Expiry | Auto-renew | Lock | Nameservers | Notes |
 | --- | --- | --- | --- | --- | --- | --- |
 | ENOM | Yes | Yes | - | - | - | fields depend on reseller response |
-| OpenSRS | Yes | Yes | Yes | Yes | Yes | only returned fields are shown |
+| OpenSRS | Yes | Yes | Yes | Yes | - | status is derived; list returns no nameservers |
 | OpenProvider | Yes | Yes | Yes | Yes | Yes | full capability set |
 | 101Domain | Yes | Yes | Yes | Derived | Yes | **beta** |
 

@@ -111,6 +111,10 @@ table. `RESTRICT_USERS` is the deprecated former name and is still read when
 
 A provider is configured only when its credential pair/token is non-empty.
 
+`OPENSRS_API_URL` defaults to the live RWI host
+`https://rr-n1-tor.opensrs.net:55443`; whitelist the server IP in the OpenSRS
+panel. Set it to `https://horizon.opensrs.net:55443` to use the test environment.
+
 ## Alerts and SMTP
 
 The following environment values seed the settings table on first migration:

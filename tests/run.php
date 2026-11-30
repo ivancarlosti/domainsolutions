@@ -165,12 +165,85 @@ test('OpenSRS XML adapter', function (): void {
     $registrar = new OpenSrsRegistrar($http);
     checkTrue($registrar->configured());
     $domains = $registrar->fetchDomains();
-    checkSame(1, count($domains));
-    checkSame('gamma.example', $domains[0]->domain);
+    checkSame(3, count($domains));
+    checkSame(['alpha.example', 'beta.example', 'gamma.example'], array_map(
+        static fn ($domain): string => $domain->domain,
+        $domains
+    ));
+    checkSame(DomainStatus::Active, $domains[0]->status);
     checkSame(true, $domains[0]->autoRenew);
     checkSame(false, $domains[0]->locked);
-    checkSame(['ns1.example', 'ns2.example'], $domains[0]->nameservers);
+    checkSame('auto_renew', $domains[0]->renewalMode);
     checkSame('2027-06-15', $domains[0]->expiresAt?->format('Y-m-d'));
+    checkSame(DomainStatus::Expired, $domains[1]->status);
+    checkSame(false, $domains[1]->autoRenew);
+    checkSame(true, $domains[1]->locked);
+    checkSame('let_expire', $domains[1]->renewalMode);
+    checkSame('2028-11-30', $domains[2]->expiresAt?->format('Y-m-d'));
+    checkSame([], $domains[0]->nameservers, 'type=list returns no nameservers');
+
+    checkSame(1, count($http->requests));
+    [$method, $url, $options] = $http->requests[0];
+    checkSame('POST', $method);
+    checkSame(rtrim(OPENSRS_API_URL, '/'), $url);
+    $body = (string) $options['body'];
+    checkTrue(str_contains($body, '<item key="action">GET</item>'), 'the list call uses action GET');
+    checkTrue(str_contains($body, '<item key="type">list</item>'), 'the list call uses type=list');
+    checkTrue(str_contains($body, '<item key="page">0</item>'), 'the first page index is 0');
+    checkTrue(str_contains($body, 'min_to_expiry'), 'min_to_expiry is required for type=list');
+    checkTrue(str_contains($body, 'max_to_expiry'), 'max_to_expiry is required for type=list');
+
+    $headers = array_map('strval', $options['headers']);
+    checkTrue(in_array('X-Username: opensrs-test', $headers, true), 'X-Username header');
+    checkTrue(
+        in_array('X-Signature: ' . md5(md5($body . 'opensrs-secret') . 'opensrs-secret'), $headers, true),
+        'X-Signature must be md5(md5(body . key) . key)'
+    );
+    checkSame(false, in_array('X-API-Key: opensrs-secret', $headers, true), 'raw API key must not be sent');
+});
+
+test('OpenSRS pagination and API error surfacing', function (): void {
+    $envelope = static function (string $success, string $remainder, array $names): string {
+        $list = '';
+        foreach ($names as $index => $name) {
+            $list .= '<item key="' . $index . '">' . $name . '</item>';
+        }
+
+        return '<?xml version="1.0" encoding="UTF-8"?>'
+            . '<!DOCTYPE OPS_envelope SYSTEM "ops.dtd">'
+            . '<OPS_envelope><header><version>0.9</version></header><body><data_block><dt_assoc>'
+            . '<item key="is_success">' . $success . '</item>'
+            . '<item key="response_code">' . ($success === '1' ? '200' : '400') . '</item>'
+            . '<item key="response_text">' . ($success === '1' ? 'Command Successful' : 'Missing required field: domain') . '</item>'
+            . '<item key="attributes"><dt_assoc>'
+            . '<item key="remainder">' . $remainder . '</item>'
+            . '<item key="domain_list"><dt_array>' . $list . '</dt_array></item>'
+            . '</dt_assoc></item></dt_assoc></data_block></body></OPS_envelope>';
+    };
+
+    $http = new FakeHttpClient([
+        new HttpResponse(200, [], $envelope('1', '1', ['one.example', 'two.example'])),
+        new HttpResponse(200, [], $envelope('1', '0', ['three.example'])),
+    ]);
+    $domains = (new OpenSrsRegistrar($http))->fetchDomains();
+    checkSame(['one.example', 'two.example', 'three.example'], array_map(
+        static fn ($domain): string => $domain->domain,
+        $domains
+    ));
+    checkSame(2, count($http->requests));
+    checkTrue(
+        str_contains((string) $http->requests[1][2]['body'], '<item key="page">1</item>'),
+        'the second request asks for page 1'
+    );
+
+    $failed = new FakeHttpClient([new HttpResponse(200, [], $envelope('0', '0', []))]);
+    $message = '';
+    try {
+        (new OpenSrsRegistrar($failed))->fetchDomains();
+    } catch (\DomainSolutions\Registrar\RegistrarException $e) {
+        $message = $e->getMessage();
+    }
+    checkSame('OpenSRS: Missing required field: domain (code 400)', $message, 'API errors must not look like an empty account');
 });
 
 test('OpenProvider JSON adapter', function (): void {

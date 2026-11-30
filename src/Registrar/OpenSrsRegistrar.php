@@ -9,6 +9,20 @@ use SimpleXMLElement;
 
 final class OpenSrsRegistrar extends AbstractRegistrar
 {
+    /** Page size we ask for; `limit` only caps rows per page (no documented maximum). */
+    private const PAGE_SIZE = 100;
+
+    /** Hard stop so a broken remainder flag cannot loop forever (100 x 100 domains). */
+    private const MAX_PAGES = 100;
+
+    /**
+     * `type=list` requires min_to_expiry/max_to_expiry: the range, in days, around
+     * the expiry date. Negative values mean days past expiry (min defaults to 0),
+     * so a wide window is used to include domains already in their grace period.
+     */
+    private const MIN_DAYS_TO_EXPIRY = -3650;
+    private const MAX_DAYS_TO_EXPIRY = 36500;
+
     public function __construct(HttpClientInterface $http)
     {
         parent::__construct($http);
@@ -26,7 +40,8 @@ final class OpenSrsRegistrar extends AbstractRegistrar
 
     public function capabilities(): RegistrarCapabilities
     {
-        return new RegistrarCapabilities(true, true, true, true, true, true);
+        // `type=list` returns no nameserver records; status is derived from expiry.
+        return new RegistrarCapabilities(true, true, true, true, false, true);
     }
 
     public function configured(): bool
@@ -41,30 +56,32 @@ final class OpenSrsRegistrar extends AbstractRegistrar
         }
 
         $domains = [];
-        for ($page = 1; $page <= 50; $page++) {
-            $data = $this->call('GET_DOMAINS_LIST', ['page' => $page, 'limit' => 100]);
-            $response = $data['response'] ?? null;
-            if (is_array($response) && strtolower((string) ($response['stat'] ?? 'ok')) === 'error') {
-                throw new RegistrarException('OpenSRS: ' . (string) ($response['text'] ?? $response['code'] ?? 'request failed'));
-            }
+        for ($page = 0; $page < self::MAX_PAGES; $page++) {
+            $data = $this->request([
+                'type' => 'list',
+                'limit' => self::PAGE_SIZE,
+                'page' => $page,
+                'min_to_expiry' => self::MIN_DAYS_TO_EXPIRY,
+                'max_to_expiry' => self::MAX_DAYS_TO_EXPIRY,
+            ]);
 
-            $attributes = $data['attributes'] ?? $data;
-            $list = $attributes['domains'] ?? $attributes['domain_list'] ?? $attributes['results'] ?? null;
-            if (!is_array($list)) {
+            $attributes = $data['attributes'] ?? null;
+            if (!is_array($attributes)) {
                 break;
             }
-            if (isset($list['domain']) || isset($list['name'])) {
-                $list = [$list];
+
+            $details = $this->extendedResults($attributes['ext_results'] ?? null);
+            $names = $this->domainNames($attributes['domain_list'] ?? null, $details);
+            if ($names === []) {
+                break;
             }
-            foreach ($list as $item) {
-                if (is_array($item)) {
-                    $domain = $this->domain($item);
-                    if ($domain !== null) {
-                        $domains[] = $domain;
-                    }
-                }
+
+            foreach ($names as $name) {
+                $domains[] = $this->domain($name, $details[$name] ?? []);
             }
-            if (count($list) < 100) {
+
+            // `remainder` is 1 while OpenSRS still has pages left.
+            if ($this->boolOrNull($attributes['remainder'] ?? null) !== true) {
                 break;
             }
         }
@@ -73,32 +90,38 @@ final class OpenSrsRegistrar extends AbstractRegistrar
     }
 
     /**
+     * Sends an `action=GET`, `object=DOMAIN` command and returns the data_block map.
+     *
      * @param array<string, scalar> $attributes
      * @return array<string, mixed>
      */
-    private function call(string $action, array $attributes): array
+    private function request(array $attributes): array
     {
         $xml = '<?xml version="1.0" encoding="UTF-8"?>' .
             '<!DOCTYPE OPS_envelope SYSTEM "ops.dtd">' .
             '<OPS_envelope><header><version>0.9</version></header><body><data_block><dt_assoc>' .
             '<item key="protocol">XCP</item>' .
-            '<item key="action">' . htmlspecialchars($action, ENT_XML1) . '</item>' .
+            '<item key="action">GET</item>' .
             '<item key="object">DOMAIN</item>' .
             '<item key="attributes"><dt_assoc>';
         foreach ($attributes as $key => $value) {
-            $xml .= '<item key="' . htmlspecialchars((string) $key, ENT_XML1) . '">' . htmlspecialchars((string) $value, ENT_XML1) . '</item>';
+            $xml .= '<item key="' . $this->escape((string) $key) . '">' . $this->escape((string) $value) . '</item>';
         }
         $xml .= '</dt_assoc></item></dt_assoc></data_block></body></OPS_envelope>';
+
+        // OpenSRS authenticates with md5(md5(body . key) . key), not an API key header.
+        $signature = md5(md5($xml . OPENSRS_API_KEY) . OPENSRS_API_KEY);
 
         $response = $this->send('POST', rtrim(OPENSRS_API_URL, '/'), [
             'headers' => [
                 'Content-Type: text/xml',
                 'Accept: text/xml',
                 'X-Username: ' . OPENSRS_USERNAME,
-                'X-API-Key: ' . OPENSRS_API_KEY,
+                'X-Signature: ' . $signature,
             ],
             'body' => $xml,
         ]);
+
         $parsed = $this->xml($response);
         $dataBlock = $parsed->xpath('//data_block');
         if (!is_array($dataBlock) || !isset($dataBlock[0])) {
@@ -109,7 +132,95 @@ final class OpenSrsRegistrar extends AbstractRegistrar
             throw new RegistrarException('OpenSRS returned an empty response.');
         }
 
+        $this->assertSuccess($value);
+
         return $value;
+    }
+
+    /**
+     * OpenSRS reports failures in the payload (HTTP 200) via is_success/response_code.
+     *
+     * @param array<string, mixed> $data
+     */
+    private function assertSuccess(array $data): void
+    {
+        $success = $data['is_success'] ?? null;
+        $code = isset($data['response_code']) && is_scalar($data['response_code']) ? (int) $data['response_code'] : null;
+        $legacy = $data['response'] ?? null;
+        $legacyError = is_array($legacy) && strtolower((string) ($legacy['stat'] ?? '')) === 'error';
+
+        $failed = $legacyError
+            || ($success !== null && trim((string) $success) !== '1')
+            || ($success === null && $code !== null && $code >= 400);
+        if (!$failed) {
+            return;
+        }
+
+        $text = $data['response_text'] ?? (is_array($legacy) ? ($legacy['text'] ?? null) : null);
+        $detail = is_scalar($text) && trim((string) $text) !== '' ? trim((string) $text) : 'request failed';
+        if ($code !== null && $code >= 400) {
+            $detail .= ' (code ' . $code . ')';
+        }
+
+        throw new RegistrarException('OpenSRS: ' . $detail);
+    }
+
+    /**
+     * Flattens ext_results ([0 => [domain => details]]) into [domain => details].
+     *
+     * @return array<string, array<string, mixed>>
+     */
+    private function extendedResults(mixed $raw): array
+    {
+        if (!is_array($raw)) {
+            return [];
+        }
+
+        $result = [];
+        foreach ($raw as $entry) {
+            if (!is_array($entry)) {
+                continue;
+            }
+            foreach ($entry as $name => $info) {
+                if (!is_string($name) || $name === '') {
+                    continue;
+                }
+                $result[strtolower($name)] = is_array($info) ? $info : [];
+            }
+        }
+
+        return $result;
+    }
+
+    /**
+     * @param array<string, array<string, mixed>> $details
+     * @return list<string>
+     */
+    private function domainNames(mixed $raw, array $details): array
+    {
+        $names = [];
+        if (is_array($raw)) {
+            foreach ($raw as $item) {
+                if (is_array($item)) {
+                    $item = $item['domain'] ?? $item['name'] ?? null;
+                }
+                if (is_string($item) && trim($item) !== '') {
+                    $names[] = strtolower(trim($item));
+                }
+            }
+        }
+
+        // Some responses only carry ext_results; fall back to its keys.
+        if ($names === [] && $details !== []) {
+            $names = array_keys($details);
+        }
+
+        return array_values(array_unique($names));
+    }
+
+    private function escape(string $value): string
+    {
+        return htmlspecialchars($value, ENT_XML1 | ENT_QUOTES);
     }
 
     private function xmlValue(SimpleXMLElement $node): mixed
@@ -151,36 +262,40 @@ final class OpenSrsRegistrar extends AbstractRegistrar
     }
 
     /**
-     * @param array<string, mixed> $item
+     * @param array<string, mixed> $details
      */
-    private function domain(array $item): ?RegistrarDomain
+    private function domain(string $name, array $details): RegistrarDomain
     {
-        $name = $item['domain'] ?? $item['name'] ?? $item['domain_name'] ?? null;
-        if (!is_string($name) || $name === '') {
-            return null;
-        }
+        $expires = $this->date($this->scalar($details['expiredate'] ?? $details['expiry_date'] ?? null));
+        $autoRenew = $this->boolOrNull($details['auto_renew'] ?? null);
+        $letExpire = $this->boolOrNull($details['let_expire'] ?? null);
+        $locked = $this->boolOrNull($details['lock_state'] ?? $details['locked'] ?? null);
+        $providerStatus = $this->scalar($details['status'] ?? $details['domain_status'] ?? null);
 
-        $providerStatus = $item['status'] ?? $item['domain_status'] ?? null;
-        $expires = $this->date(isset($item['expiredate'])
-            ? (string) $item['expiredate']
-            : (isset($item['expiry_date']) ? (string) $item['expiry_date'] : null));
-        $registry = $item['registry_status'] ?? $item['registry_statuses'] ?? [];
+        // type=list returns no status, so a domain in the profile is active
+        // unless the returned expiry date has already passed.
+        $status = DomainStatus::fromProvider($providerStatus ?? 'active', $expires);
 
         return new RegistrarDomain(
             $this->id(),
             $this->account(),
-            strtolower($name),
-            isset($item['domain_id']) ? (string) $item['domain_id'] : (isset($item['id']) ? (string) $item['id'] : null),
-            DomainStatus::fromProvider(is_scalar($providerStatus) ? (string) $providerStatus : null, $expires),
-            is_scalar($providerStatus) ? (string) $providerStatus : null,
-            $this->strings($registry),
-            isset($item['renewal_mode']) && is_scalar($item['renewal_mode']) ? (string) $item['renewal_mode'] : null,
+            $name,
+            $this->scalar($details['domain_id'] ?? $details['id'] ?? null),
+            $status,
+            $providerStatus,
+            [],
+            $letExpire === null ? null : ($letExpire ? 'let_expire' : 'auto_renew'),
             $expires,
-            $this->date(isset($item['renewal_date']) ? (string) $item['renewal_date'] : null),
-            $this->boolOrNull($item['auto_renew'] ?? $item['auto_renewal'] ?? null),
-            $this->boolOrNull($item['lock'] ?? $item['locked'] ?? null),
-            $this->strings($item['nameservers'] ?? $item['nameserver_list'] ?? [])
+            null,
+            $autoRenew,
+            $locked,
+            $this->strings($details['nameservers'] ?? $details['nameserver_list'] ?? [])
         );
+    }
+
+    private function scalar(mixed $value): ?string
+    {
+        return is_scalar($value) && trim((string) $value) !== '' ? trim((string) $value) : null;
     }
 }
 
