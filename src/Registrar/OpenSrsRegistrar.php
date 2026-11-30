@@ -35,7 +35,7 @@ final class OpenSrsRegistrar extends AbstractRegistrar
 
     public function account(): string
     {
-        return OPENSRS_USERNAME !== '' ? OPENSRS_USERNAME : 'default';
+        return $this->username() !== '' ? $this->username() : 'default';
     }
 
     public function capabilities(): RegistrarCapabilities
@@ -46,7 +46,22 @@ final class OpenSrsRegistrar extends AbstractRegistrar
 
     public function configured(): bool
     {
-        return OPENSRS_USERNAME !== '' && OPENSRS_API_KEY !== '';
+        return $this->username() !== '' && $this->apiKey() !== '';
+    }
+
+    /**
+     * Credentials pasted into `.env` (or a Docker secret) often carry a trailing
+     * space or CRLF, which silently breaks the signature and yields
+     * "Authentication Error" (410/415) from OpenSRS.
+     */
+    private function username(): string
+    {
+        return trim(OPENSRS_USERNAME);
+    }
+
+    private function apiKey(): string
+    {
+        return trim(OPENSRS_API_KEY);
     }
 
     public function fetchDomains(): array
@@ -110,13 +125,14 @@ final class OpenSrsRegistrar extends AbstractRegistrar
         $xml .= '</dt_assoc></item></dt_assoc></data_block></body></OPS_envelope>';
 
         // OpenSRS authenticates with md5(md5(body . key) . key), not an API key header.
-        $signature = md5(md5($xml . OPENSRS_API_KEY) . OPENSRS_API_KEY);
+        $apiKey = $this->apiKey();
+        $signature = md5(md5($xml . $apiKey) . $apiKey);
 
         $response = $this->send('POST', rtrim(OPENSRS_API_URL, '/'), [
             'headers' => [
                 'Content-Type: text/xml',
                 'Accept: text/xml',
-                'X-Username: ' . OPENSRS_USERNAME,
+                'X-Username: ' . $this->username(),
                 'X-Signature: ' . $signature,
             ],
             'body' => $xml,
@@ -162,7 +178,31 @@ final class OpenSrsRegistrar extends AbstractRegistrar
             $detail .= ' (code ' . $code . ')';
         }
 
-        throw new RegistrarException('OpenSRS: ' . $detail);
+        throw new RegistrarException('OpenSRS: ' . $detail . $this->authenticationHint($code, $detail));
+    }
+
+    /**
+     * 410/415/460 come from the XCP AUTHENTICATE step, so the raw text is not
+     * actionable; point at the credential that is actually wrong.
+     */
+    private function authenticationHint(?int $code, string $detail): string
+    {
+        $probe = ' Run `php bin/opensrs-probe.php` (or `docker exec domainsolutions php'
+            . ' /var/www/html/bin/opensrs-probe.php`) to inspect the signed request.';
+        if ($code === 415) {
+            return ' - the API key was rejected for this reseller username: make sure OPENSRS_API_KEY'
+                . ' belongs to the same environment as OPENSRS_API_URL (test and live keys differ).' . $probe;
+        }
+        if ($code === 410) {
+            return ' - reseller authentication failed: check OPENSRS_USERNAME, OPENSRS_API_KEY and'
+                . ' the IP allow-list in the OpenSRS panel.' . $probe;
+        }
+        if ($code === 460 && stripos($detail, 'header') !== false) {
+            return ' - OpenSRS did not receive the credential headers: OPENSRS_USERNAME and'
+                . ' OPENSRS_API_KEY are empty or malformed.';
+        }
+
+        return '';
     }
 
     /**

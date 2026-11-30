@@ -53,3 +53,19 @@ default to the live RWI endpoint.
 - Domains deleted during or after redemption are not returned by OpenSRS.
 - The wide expiry window includes already-expired domains, which are stored as
   `expired` and trigger the existing expiry alerts.
+
+## Follow-up: 415 "Authentication Error" on the live host
+
+OpenSRS answers HTTP 200 for failures and authenticates in an `AUTHENTICATE`
+step before running the command, so a rejected signature surfaces as code 415
+(registrant/end-user) while a missing header is 460 and an unknown reseller is
+400. `bin/opensrs-probe.php` was added to make that visible:
+
+* prints the exact body and headers that get signed, the raw reply and a hint
+  per `response_code`, without ever printing the API key;
+* `--lookup` isolates the credential step from the `type=list` payload;
+* `--endpoint=` reruns the same payload against the test host, which tells a
+  test-environment key apart from a live one.
+
+End-user credentials are trimmed before signing because a stray space or CRLF
+in `.env` changes the signature and produces the same 415.

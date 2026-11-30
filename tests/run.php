@@ -203,7 +203,7 @@ test('OpenSRS XML adapter', function (): void {
 });
 
 test('OpenSRS pagination and API error surfacing', function (): void {
-    $envelope = static function (string $success, string $remainder, array $names): string {
+    $envelope = static function (string $success, string $remainder, array $names, string $code = '400', string $text = 'Missing required field: domain'): string {
         $list = '';
         foreach ($names as $index => $name) {
             $list .= '<item key="' . $index . '">' . $name . '</item>';
@@ -213,8 +213,8 @@ test('OpenSRS pagination and API error surfacing', function (): void {
             . '<!DOCTYPE OPS_envelope SYSTEM "ops.dtd">'
             . '<OPS_envelope><header><version>0.9</version></header><body><data_block><dt_assoc>'
             . '<item key="is_success">' . $success . '</item>'
-            . '<item key="response_code">' . ($success === '1' ? '200' : '400') . '</item>'
-            . '<item key="response_text">' . ($success === '1' ? 'Command Successful' : 'Missing required field: domain') . '</item>'
+            . '<item key="response_code">' . ($success === '1' ? '200' : $code) . '</item>'
+            . '<item key="response_text">' . ($success === '1' ? 'Command Successful' : $text) . '</item>'
             . '<item key="attributes"><dt_assoc>'
             . '<item key="remainder">' . $remainder . '</item>'
             . '<item key="domain_list"><dt_array>' . $list . '</dt_array></item>'
@@ -244,6 +244,21 @@ test('OpenSRS pagination and API error surfacing', function (): void {
         $message = $e->getMessage();
     }
     checkSame('OpenSRS: Missing required field: domain (code 400)', $message, 'API errors must not look like an empty account');
+
+    $authError = new FakeHttpClient([
+        new HttpResponse(200, [], $envelope('0', '0', [], '415', 'Authentication Error.')),
+    ]);
+    $authMessage = '';
+    try {
+        (new OpenSrsRegistrar($authError))->fetchDomains();
+    } catch (\DomainSolutions\Registrar\RegistrarException $e) {
+        $authMessage = $e->getMessage();
+    }
+    checkTrue(
+        str_contains($authMessage, 'OpenSRS: Authentication Error. (code 415)')
+            && str_contains($authMessage, 'test and live keys differ'),
+        'a 415 must explain that the API key does not match the username/environment'
+    );
 });
 
 test('OpenProvider JSON adapter', function (): void {

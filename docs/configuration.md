@@ -114,6 +114,9 @@ A provider is configured only when its credential pair/token is non-empty.
 `OPENSRS_API_URL` defaults to the live RWI host
 `https://rr-n1-tor.opensrs.net:55443`; whitelist the server IP in the OpenSRS
 panel. Set it to `https://horizon.opensrs.net:55443` to use the test environment.
+Test and live profiles each have their own API key. `php bin/opensrs-probe.php`
+prints the signed request and the raw reply to debug authentication failures; see
+[registrars.md](registrars.md#opensrs-troubleshooting).
 
 ## Alerts and SMTP
 
