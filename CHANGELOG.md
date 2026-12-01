@@ -1,3 +1,5 @@
+## [8.5.1](https://github.com/ivancarlosti/domainsolutions/compare/v8.5.0...v8.5.1) (2026-12-01)
+
 # [8.5.0](https://github.com/ivancarlosti/domainsolutions/compare/v8.4.0...v8.5.0) (2026-11-30)
 
 
