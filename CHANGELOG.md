@@ -1,3 +1,10 @@
+# [8.7.0](https://github.com/ivancarlosti/domainsolutions/compare/v8.6.0...v8.7.0) (2026-12-01)
+
+
+### Features
+
+* **opensrs:** fall back to expiredate listing on 415 ([66db388](https://github.com/ivancarlosti/domainsolutions/commit/66db3887399ac60181d3c099d5d0816f9488c040))
+
 # [8.6.0](https://github.com/ivancarlosti/domainsolutions/compare/v8.5.1...v8.6.0) (2026-12-01)
 
 
