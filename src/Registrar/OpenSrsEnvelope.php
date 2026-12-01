@@ -19,8 +19,11 @@ final class OpenSrsEnvelope
 {
     /**
      * @param array<string, scalar> $attributes
+     * @param array<string, scalar> $topLevel Items placed next to `action`/`object`,
+     *                                         outside `attributes` (e.g. `domain` in
+     *                                         the official `get domain type=list` example).
      */
-    public static function compact(string $action, array $attributes): string
+    public static function compact(string $action, array $attributes, array $topLevel = []): string
     {
         $xml = '<?xml version="1.0" encoding="UTF-8"?>' .
             '<!DOCTYPE OPS_envelope SYSTEM "ops.dtd">' .
@@ -28,6 +31,7 @@ final class OpenSrsEnvelope
             '<item key="protocol">XCP</item>' .
             '<item key="action">' . self::escape($action) . '</item>' .
             '<item key="object">DOMAIN</item>' .
+            self::items($topLevel) .
             '<item key="attributes"><dt_assoc>';
         foreach ($attributes as $key => $value) {
             $xml .= self::item((string) $key, (string) $value);
@@ -38,8 +42,9 @@ final class OpenSrsEnvelope
 
     /**
      * @param array<string, scalar> $attributes
+     * @param array<string, scalar> $topLevel
      */
-    public static function pretty(string $action, array $attributes): string
+    public static function pretty(string $action, array $attributes, array $topLevel = []): string
     {
         $lines = [
             "<?xml version='1.0' encoding='UTF-8' standalone='no'?>",
@@ -54,9 +59,12 @@ final class OpenSrsEnvelope
             '        ' . self::item('protocol', 'XCP'),
             '        ' . self::item('action', $action),
             '        ' . self::item('object', 'DOMAIN'),
-            '        <item key="attributes">',
-            '          <dt_assoc>',
         ];
+        foreach ($topLevel as $key => $value) {
+            $lines[] = '        ' . self::item((string) $key, (string) $value);
+        }
+        $lines[] = '        <item key="attributes">';
+        $lines[] = '          <dt_assoc>';
         foreach ($attributes as $key => $value) {
             $lines[] = '            ' . self::item((string) $key, (string) $value);
         }
@@ -68,6 +76,19 @@ final class OpenSrsEnvelope
         $lines[] = '</OPS_envelope>';
 
         return implode("\n", $lines);
+    }
+
+    /**
+     * @param array<string, scalar> $items
+     */
+    private static function items(array $items): string
+    {
+        $xml = '';
+        foreach ($items as $key => $value) {
+            $xml .= self::item((string) $key, (string) $value);
+        }
+
+        return $xml;
     }
 
     private static function item(string $key, string $value): string

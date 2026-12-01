@@ -1,7 +1,14 @@
 # OpenSRS answers 415 while LOOKUP succeeds
 
+> **Superseded:** the end-user-only conclusion below was contradicted by a live
+> probe on a profile whose RCP shows **Account Settings > API settings** with a
+> matching key and IP rule. See
+> `plans/2026-12-01-opensrs-415-reseller-type-list-fallback.md` for the reseller
+> case and the `GET_DOMAINS_BY_EXPIREDATE` fallback. The measurements and the
+> `LOOKUP`-does-not-prove-reseller-scope point remain valid.
+
 - **Date:** 2026-12-01
-- **Status:** Implemented
+- **Status:** Superseded
 - **Scope:** `docs/registrars.md`, `bin/opensrs-probe.php`
 
 ## Context

@@ -26,6 +26,10 @@ const PROBE_PAGE_SIZE = 100;
 const PROBE_MIN_DAYS = -3650;
 const PROBE_MAX_DAYS = 36500;
 
+/** Wide enough for every live domain, including expired/redemption and long renewals. */
+const PROBE_EXP_FROM = '2000-01-01';
+const PROBE_EXP_TO = '2100-01-01';
+
 /**
  * @param list<string> $lines
  */
@@ -92,16 +96,17 @@ function probe_value_warnings(string $raw, string $label): array
 
 /**
  * @param array<string, scalar> $attributes
+ * @param array<string, scalar> $topLevel
  */
-function probe_envelope(string $action, array $attributes, bool $pretty = false): string
+function probe_envelope(string $action, array $attributes, bool $pretty = false, array $topLevel = []): string
 {
     return $pretty
-        ? \DomainSolutions\Registrar\OpenSrsEnvelope::pretty($action, $attributes)
-        : \DomainSolutions\Registrar\OpenSrsEnvelope::compact($action, $attributes);
+        ? \DomainSolutions\Registrar\OpenSrsEnvelope::pretty($action, $attributes, $topLevel)
+        : \DomainSolutions\Registrar\OpenSrsEnvelope::compact($action, $attributes, $topLevel);
 }
 
 /**
- * @return array{is_success: ?string, response_code: ?string, response_text: ?string, object: ?string, action: ?string, count: ?string, remainder: ?string, domains: list<string>}
+ * @return array{is_success: ?string, response_code: ?string, response_text: ?string, object: ?string, action: ?string, count: ?string, total: ?string, remainder: ?string, domains: list<string>, exp_domains: list<array{name: string, expiredate: string}>}
  */
 function probe_parse(string $body): array
 {
@@ -117,8 +122,10 @@ function probe_parse(string $body): array
             'object' => null,
             'action' => null,
             'count' => null,
+            'total' => null,
             'remainder' => null,
             'domains' => [],
+            'exp_domains' => [],
         ];
     }
 
@@ -143,6 +150,22 @@ function probe_parse(string $body): array
         }
     }
 
+    $expDomains = [];
+    $found = $xml->xpath('//attributes/dt_assoc/item[@key="exp_domains"]/dt_array/item/dt_assoc');
+    if (is_array($found)) {
+        foreach ($found as $entry) {
+            $name = $entry->xpath('item[@key="name"]');
+            if (!is_array($name) || !isset($name[0]) || trim((string) $name[0]) === '') {
+                continue;
+            }
+            $expires = $entry->xpath('item[@key="expiredate"]');
+            $expDomains[] = [
+                'name' => trim((string) $name[0]),
+                'expiredate' => is_array($expires) && isset($expires[0]) ? trim((string) $expires[0]) : '',
+            ];
+        }
+    }
+
     return [
         'is_success' => $pick('//data_block/dt_assoc/item[@key="is_success"]'),
         'response_code' => $pick('//data_block/dt_assoc/item[@key="response_code"]'),
@@ -150,8 +173,10 @@ function probe_parse(string $body): array
         'object' => $pick('//data_block/dt_assoc/item[@key="object"]'),
         'action' => $pick('//data_block/dt_assoc/item[@key="action"]'),
         'count' => $pick('//attributes/dt_assoc/item[@key="count"]'),
+        'total' => $pick('//attributes/dt_assoc/item[@key="total"]'),
         'remainder' => $pick('//attributes/dt_assoc/item[@key="remainder"]'),
         'domains' => $domains,
+        'exp_domains' => $expDomains,
     ];
 }
 
@@ -167,7 +192,7 @@ function probe_hints(?string $code, string $text): array
         '400' => 'OpenSRS does not know this reseller username ("Could not get credentials for reseller X"): use the panel login exactly; a trailing space shows up as "reseller ivancarlos .".',
         '401' => 'The reseller exists but the signature did not verify: the API key does not belong to this username. Test and live keys differ, and re-generating a key invalidates the previous one.',
         '410' => 'Reseller authentication error: the credential was rejected as a reseller login.',
-        '415' => 'OpenSRS resolved the credential to an end-user (registrant) instead of a reseller: X-Username must be the reseller login that owns the API key, not the account email, a sub-user or a domain customer login. A LOOKUP that answers 210 with the same credential does not contradict this: LOOKUP is open to end-user logins too, so only a reseller credential can list domains (docs/registrars.md#lookup-succeeds-but-typelist-returns-415).',
+        '415' => 'OpenSRS resolved this command to an end-user (registrant) profile instead of the reseller profile: check that X-Username is the primary reseller login that owns the API key, not the account email, a sub-user or a domain customer login. If the RCP shows Account Settings > API settings for this login, the credential is a reseller one and the command itself can be taking the end-user/cookie path: test --expiredate (GET_DOMAINS_BY_EXPIREDATE, the reseller listing command) and --top-domain=<a domain in the account> (the official type=list example carries a top-level domain) before changing credentials.',
         '460' => 'The credential headers never arrived: OPENSRS_USERNAME/OPENSRS_API_KEY are empty, or a proxy stripped X-Username/X-Signature.',
         '300' => 'Rate limited by OpenSRS; retry later.',
         '310' => 'Too many simultaneous connections from this account.',
@@ -262,16 +287,24 @@ function probe_signature_report(
     return $lines;
 }
 
-$options = getopt('', ['help', 'lookup::', 'domain::', 'endpoint::', 'check-ip', 'sign-only', 'pretty', 'body-file::', 'body-out::', 'expect::']);
+$options = getopt('', ['help', 'lookup::', 'domain::', 'top-domain::', 'expiredate', 'as-subreseller::', 'endpoint::', 'check-ip', 'sign-only', 'pretty', 'body-file::', 'body-out::', 'expect::']);
 if (isset($options['help'])) {
     probe_out([
-        'Usage: php bin/opensrs-probe.php [--lookup[=domain]] [--domain=domain] [--endpoint=url]',
-        '                                 [--pretty] [--check-ip] [--sign-only]',
-        '                                 [--body-file=path] [--body-out=path] [--expect=hex]',
+        'Usage: php bin/opensrs-probe.php [--lookup[=domain]] [--domain=domain] [--top-domain=domain]',
+        '                                 [--expiredate] [--endpoint=url] [--pretty] [--check-ip]',
+        '                                 [--sign-only] [--body-file=path] [--body-out=path]',
+        '                                 [--expect=hex]',
         '',
         '  (no flags)      send the same action=GET / type=list request the sync uses',
         '  --lookup[=d]    send the minimal LOOKUP payload from the OpenSRS quick-start',
         '  --domain=d      include an <item key="domain">d</item> attribute',
+        '  --top-domain=d  put <item key="domain">d</item> next to action/object, as in the',
+        '                  official get domain type=list example',
+        '  --expiredate    send action=GET_DOMAINS_BY_EXPIREDATE, the reseller-level listing',
+        '                  command (exp_from/exp_to), instead of GET DOMAIN type=list',
+        '  --as-subreseller=u',
+        '                  add as_subreseller=u to the listing request; use the username from',
+        '                  Account Settings > Sub-Reseller when the domains belong to one',
         '  --endpoint=url  override OPENSRS_API_URL (e.g. the horizon test host)',
         '  --pretty        indent the envelope like the reference clients do (changes the bytes,',
         '                  so the signature changes too); use it to reproduce their signature',
@@ -325,6 +358,7 @@ if (str_contains($username, '@')) {
 }
 
 $isLookup = array_key_exists('lookup', $options);
+$isExpiredate = array_key_exists('expiredate', $options);
 $signOnly = array_key_exists('sign-only', $options);
 $pretty = array_key_exists('pretty', $options);
 $bodyFile = isset($options['body-file']) && is_string($options['body-file']) && $options['body-file'] !== ''
@@ -333,6 +367,21 @@ $bodyFile = isset($options['body-file']) && is_string($options['body-file']) && 
 $domain = isset($options['domain']) && is_string($options['domain']) && $options['domain'] !== ''
     ? trim($options['domain'])
     : null;
+$topDomain = isset($options['top-domain']) && is_string($options['top-domain']) && $options['top-domain'] !== ''
+    ? trim($options['top-domain'])
+    : null;
+$topLevel = $topDomain !== null ? ['domain' => $topDomain] : [];
+$asSubreseller = isset($options['as-subreseller']) && is_string($options['as-subreseller']) && $options['as-subreseller'] !== ''
+    ? trim($options['as-subreseller'])
+    : null;
+
+if ($isLookup && $isExpiredate) {
+    probe_out(['--lookup and --expiredate are mutually exclusive.'], true);
+    exit(2);
+}
+if ($asSubreseller !== null && $isLookup) {
+    $warnings[] = '--as-subreseller only applies to the listing commands; LOOKUP ignores it.';
+}
 
 if ($bodyFile !== null) {
     if (!is_file($bodyFile) || !is_readable($bodyFile)) {
@@ -346,8 +395,8 @@ if ($bodyFile !== null) {
     }
     $action = '(from --body-file)';
     $mode = 'custom body from ' . $bodyFile;
-    if ($isLookup || $domain !== null || $pretty) {
-        $warnings[] = '--body-file overrides --lookup, --domain and --pretty: only the bytes of ' . $bodyFile . ' are signed and sent.';
+    if ($isLookup || $isExpiredate || $domain !== null || $topDomain !== null || $asSubreseller !== null || $pretty) {
+        $warnings[] = '--body-file overrides --lookup, --expiredate, --domain, --top-domain, --as-subreseller and --pretty: only the bytes of ' . $bodyFile . ' are signed and sent.';
     }
 } else {
     if ($isLookup) {
@@ -356,6 +405,20 @@ if ($bodyFile !== null) {
             : 'opensrs-probe-' . bin2hex(random_bytes(4)) . '.com';
         $action = 'LOOKUP';
         $attributes = ['domain' => $lookupDomain];
+    } elseif ($isExpiredate) {
+        $action = 'GET_DOMAINS_BY_EXPIREDATE';
+        $attributes = [
+            'exp_from' => PROBE_EXP_FROM,
+            'exp_to' => PROBE_EXP_TO,
+            'limit' => PROBE_PAGE_SIZE,
+            'page' => 0,
+        ];
+        if ($asSubreseller !== null) {
+            $attributes['as_subreseller'] = $asSubreseller;
+        }
+        if ($domain !== null || $topDomain !== null) {
+            $warnings[] = '--expiredate ignores --domain/--top-domain: GET_DOMAINS_BY_EXPIREDATE lists every domain in the reseller profile.';
+        }
     } else {
         $action = 'GET';
         $attributes = [
@@ -368,11 +431,17 @@ if ($bodyFile !== null) {
         if ($domain !== null) {
             $attributes['domain'] = $domain;
         }
+        if ($asSubreseller !== null) {
+            $attributes['as_subreseller'] = $asSubreseller;
+        }
     }
 
-    $body = probe_envelope($action, $attributes, $pretty);
+    $body = probe_envelope($action, $attributes, $pretty, $topLevel);
     $layout = $pretty ? 'pretty layout' : 'compact layout';
-    $mode = ($isLookup ? 'LOOKUP (credential check)' : 'GET DOMAIN type=list (same as sync)') . ', ' . $layout;
+    $label = $isLookup
+        ? 'LOOKUP (credential check)'
+        : ($isExpiredate ? 'GET_DOMAINS_BY_EXPIREDATE (reseller listing)' : 'GET DOMAIN type=list (same as sync)');
+    $mode = $label . ', ' . $layout;
 }
 
 $signature = md5(md5($body . $apiKey) . $apiKey);
@@ -470,11 +539,16 @@ $summary = [
     'response_code : ' . ($result['response_code'] ?? '(none)'),
     'response_text : ' . ($result['response_text'] ?? '(none)'),
     'count         : ' . ($result['count'] ?? '(none)'),
+    'total         : ' . ($result['total'] ?? '(none)'),
     'remainder     : ' . ($result['remainder'] ?? '(none)'),
     'domains       : ' . count($result['domains']),
+    'exp_domains   : ' . count($result['exp_domains']),
 ];
 foreach ($result['domains'] as $name) {
     $summary[] = '  - ' . $name;
+}
+foreach ($result['exp_domains'] as $entry) {
+    $summary[] = '  - ' . $entry['name'] . ($entry['expiredate'] !== '' ? ' (' . $entry['expiredate'] . ')' : '');
 }
 if ($response->headers !== []) {
     $summary[] = '-- response headers --';
@@ -505,20 +579,32 @@ if ($hints !== []) {
         '1. php bin/opensrs-probe.php --lookup --check-ip',
         '   is_success 1 proves username, signature and TLS are correct, and a rejected IP',
         '   answers 400 (invalid IP address) or 555 instead. It does NOT prove the credential',
-        '   is a reseller one: LOOKUP answers for end-user logins too, so 210 here plus 415',
-        '   for type=list means the credential is an end-user (registrant) one.',
-        '2. php bin/opensrs-probe.php --lookup --endpoint=https://horizon.opensrs.net:55443',
+        '   is a reseller one: LOOKUP answers for end-user logins too.',
+        '2. If the RCP shows Account Settings > API settings (and the egress IP is in IP Access',
+        '   Rules), this is a reseller credential. Then 415 on GET DOMAIN type=list is a command',
+        '   path problem, not a wrong key. Test the alternatives:',
+        '   php bin/opensrs-probe.php --expiredate',
+        '     reseller-level GET_DOMAINS_BY_EXPIREDATE; a 200 + exp_domains proves the account can',
+        '     list every domain without the type=list end-user/cookie path. If exp_domains is 0,',
+        '     the domains may belong to a sub-reseller: add --as-subreseller=<username> from',
+        '     Account Settings > Sub-Reseller.',
+        '   php bin/opensrs-probe.php --top-domain=yourdomain.com',
+        '     the official type=list example carries a top-level domain; if this answers 200, the',
+        '     sync request is missing that attribute.',
+        '   php bin/opensrs-probe.php --domain=yourdomain.com',
+        '     same idea with the domain inside attributes.',
+        '3. php bin/opensrs-probe.php --lookup --endpoint=https://horizon.opensrs.net:55443',
         '   If this succeeds while the live host fails, OPENSRS_API_KEY is a test-environment key.',
         '   If it answers 415 too, the credential *type* is the problem (see the hint above), not',
         '   the environment: both hosts resolve an end-user login the same way.',
-        '3. php bin/opensrs-probe.php --sign-only --body-out=/tmp/body.xml',
+        '4. php bin/opensrs-probe.php --sign-only --body-out=/tmp/body.xml',
         '   Prints body bytes, md5(body + key) and X-Signature without sending anything, and',
         '   writes the exact signed bytes: compare those three values with the client that',
         '   works, or re-sign bytes captured from it with --sign-only --body-file=/tmp/body.xml.',
         '   Add --lookup=<domain> --pretty to reproduce a reference client\'s indented layout;',
         '   hashes from different layouts never match, even when both are correct.',
         '   Add --expect=<signature> to turn the comparison into an exit code (MATCH 0, MISMATCH 1).',
-        '4. After editing .env run `docker compose up -d` (a restart keeps the old environment),',
+        '5. After editing .env run `docker compose up -d` (a restart keeps the old environment),',
         '   then repeat step 1 inside the container:',
         '   docker exec domainsolutions php /var/www/html/bin/opensrs-probe.php --lookup --check-ip',
     ]);

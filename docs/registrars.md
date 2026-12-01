@@ -114,7 +114,7 @@ command:
 | 400 | `Access denied: invalid IP address` | The printed `egress IP` is not covered by Account Settings > IP Access Rules (live host only) |
 | 401 | `Authentication Failed` | The reseller exists but the signature did not verify: the API key does not belong to that username (wrong environment, regenerated key, or a key from another profile) |
 | 410 | Reseller authentication error | API key or username rejected |
-| 415 | `Authentication Error.` | Official meaning: "Registrant (end-user) authentication error. Invalid Password supplied." - the credential resolved to an **end-user/registrant** instead of a reseller, so `OPENSRS_USERNAME` is an email, a sub-user or a domain-customer login, not the reseller login that owns the key. A `LOOKUP` with the same credential still succeeds - see [LOOKUP succeeds but type=list returns 415](#lookup-succeeds-but-typelist-returns-415) |
+| 415 | `Authentication Error.` | Official meaning: "Registrant (end-user) authentication error. Invalid Password supplied." Usually the credential resolved to an **end-user/registrant** (an email, a sub-user or a domain-customer login), so it cannot list domains. A reseller account can also get `415` from the legacy `GET DOMAIN type=list` command when OpenSRS takes the end-user/cookie path; the adapter then retries `GET_DOMAINS_BY_EXPIREDATE`. See [LOOKUP succeeds but type=list returns 415](#lookup-succeeds-but-typelist-returns-415) |
 | 460 | `Missing X-Username: header` / `Missing X-Signature: header` | The request left without credentials (empty env values, or a proxy stripped the headers) |
 | 465 | Invalid data | Malformed request attribute |
 
@@ -122,7 +122,17 @@ Measured against both XCP hosts: an unknown username (email, or a value with a
 trailing space) answers `400 Could not get credentials for reseller X.`; a known
 reseller with a wrong key, an uppercase key, or a signature computed over other
 bytes all answer `401 Authentication Failed`. `415` is the *registrant* variant
-of that check, so it means OpenSRS resolved `X-Username` to an end-user account.
+of that check, so on an end-user credential it means OpenSRS resolved
+`X-Username` to an end-user account.
+
+It is not a reliable end-user test on its own. A reseller profile whose RCP
+shows **Account Settings > API settings**, with a matching key and an allowed
+egress IP, can still answer `415` to the legacy `GET DOMAIN type=list` command
+(measured 2026-12-01); the reply carries `mwi_reset_password_allowed` as `0`, so
+that field is not a marker either. In that case OpenSRS took the end-user/cookie
+path for the command, not for the credential. The adapter now treats `415` as a
+signal to retry with `GET_DOMAINS_BY_EXPIREDATE`, the reseller-level listing
+command.
 
 The official response-code table says the same in its own words: `410` is
 "Reseller authentication error" and `415` is "Registrant (end-user)
@@ -217,10 +227,14 @@ Checklist, in order:
 2. `--lookup` - an `is_success=1` reply (or 210/211) proves the username, the
    signature and TLS are correct (a rejected source IP answers `400 Access denied:
    invalid IP address` or `555` instead). It does **not** prove the credential is
-   a *reseller* one: `LOOKUP` answers for end-user logins too, so a successful
-   `LOOKUP` followed by `415` on the default payload means the credential is an
-   end-user (registrant) one - see
-   [LOOKUP succeeds but type=list returns 415](#lookup-succeeds-but-typelist-returns-415).
+   a *reseller* one: `LOOKUP` answers for end-user logins too. If the RCP shows
+   **Account Settings > API settings** and the egress IP is allowed, a `210`
+   `LOOKUP` followed by `415` on the default payload is the legacy command path,
+   not a wrong key: run `--expiredate`, `--top-domain=...` and
+   `--as-subreseller=...` (see
+   [LOOKUP succeeds but type=list returns 415](#lookup-succeeds-but-typelist-returns-415)).
+   If the RCP has no API settings tab, the credential is end-user and cannot list
+   domains.
 3. Credentials: the API key comes from Reseller Control Panel > Account Settings
    > gear icon > API settings tab, of the **same profile** as the username. Test
    and live are separate environments with different keys, so a key that fails on
@@ -243,49 +257,76 @@ Checklist, in order:
 
 ### LOOKUP succeeds but `type=list` returns 415
 
-This is the most misleading OpenSRS symptom: the probe's own advice ("a
-successful `LOOKUP` proves the credentials") suggests the `type=list` payload is
-at fault, while the payload is fine. Both calls go through the same signature
-check, so the key really does belong to `X-Username`; what differs is the
-**scope** of that credential:
+This symptom has two causes. The RCP decides which one applies **before** you
+change any credential:
 
 | Request | Reseller login | End-user (registrant) login |
 | --- | --- | --- |
 | `LOOKUP` | accepted | accepted - domain availability is a public-facing call |
-| `GET DOMAIN type=list` | accepted | `415 Authentication Error.` |
+| `GET DOMAIN type=list` | accepted, unless the legacy command takes the end-user path | `415 Authentication Error.` |
 
-Measured on both hosts (2026-12-01), on the credential that produced the pair: a
-wrong digest answers `401 Authentication Failed` and a missing header `460` for
-`LOOKUP` as well, and an unknown username answers `400`. So `is_success=1` on
-`LOOKUP` proves the username and the key belong together - it cannot prove the
-pair is a **reseller** pair, which is what `type=list` requires. The `415` reply
-also carries the end-user marker `<item key="mwi_reset_password_allowed">`, and
-the official table defines `415` as "Registrant (end-user) authentication error.
-Invalid Password supplied."
+Measured on both hosts (2026-12-01): a wrong digest answers `401 Authentication
+Failed` and a missing header `460` for `LOOKUP` as well, and an unknown username
+answers `400`. So `is_success=1` on `LOOKUP` proves the username and the key
+belong together - it cannot prove the pair is a **reseller** pair.
 
-Fix - copy the *reseller* credential, not the customer one:
+#### Case A - the credential is end-user (registrant)
+
+The RCP has **no Account Settings > API settings tab** (the domain-owner "Manage
+Web Interface"). That login cannot list domains, no matter which key is copied.
+Fix - use the *reseller* credential, not the customer one:
 
 1. Sign in to the Reseller Control Panel ([manage.opensrs.com](https://manage.opensrs.com)
    live, [manage.test.opensrs.com](https://manage.test.opensrs.com) Horizon) as
-   the reseller - not as a domain customer, a sub-user or with the account
-   e-mail. The login shown next to the profile icon is `OPENSRS_USERNAME`.
+   the primary reseller - not as a domain customer, a sub-user or with the
+   account e-mail. The login shown next to the profile icon is
+   `OPENSRS_USERNAME`.
 2. **Account Settings > gear icon > API settings tab**: that key is
-   `OPENSRS_API_KEY`. A panel without that tab (the domain-owner "Manage Web
-   Interface") cannot issue a reseller key; if that is all you have, the domains
-   belong to a reseller profile whose credentials you need, and `type=list` stays
-   out of reach.
+   `OPENSRS_API_KEY`. A panel without that tab cannot issue a reseller key; if
+   that is all you have, the domains belong to a reseller profile whose
+   credentials you need.
 3. **Account Settings > IP Access Rules > edit**: add the `egress IP` printed by
    `--check-ip`. Changes take up to 15 minutes.
 4. Recreate the container so the new environment is read (`docker compose up -d`,
-   not `restart`), then repeat `--lookup --check-ip` and the default payload. The
-   second run must print `is_success 1` and `domains: N`; afterwards
-   `php bin/registrars-sync.php --provider=opensrs` reports
-   `opensrs ok: N domains`.
+   not `restart`), then repeat `--lookup --check-ip` and the default payload.
 
-Re-copying the same key does not help: a mangled key fails `LOOKUP` too (`401`),
-so a credential that authenticates yet is refused for `type=list` is read as an
-end-user credential, not as a reseller key with a typo. `410` (rather than `415`)
-is the reseller-side variant of the same rejection.
+Re-copying the same key does not help: a mangled key fails `LOOKUP` too (`401`).
+`410` (rather than `415`) is the reseller-side variant of the same rejection.
+
+#### Case B - the credential is a reseller but the legacy command takes the end-user path
+
+A profile whose RCP **does** show **Account Settings > API settings**, with a
+matching key and an allowed egress IP, can still get `415` from the legacy
+`GET DOMAIN type=list` command (measured 2026-12-01). The reply carries
+`<item key="mwi_reset_password_allowed">0</item>`, so that field is not an
+end-user marker. The official `get domain type=list` example carries a top-level
+`domain` attribute that the compact request does not send, which is one way the
+server can fall back to the end-user/cookie path.
+
+Test the alternatives from the same container and IP:
+
+```bash
+php bin/opensrs-probe.php --expiredate
+php bin/opensrs-probe.php --top-domain=yourdomain.com
+php bin/opensrs-probe.php --domain=yourdomain.com
+```
+
+- `--expiredate` sends `GET_DOMAINS_BY_EXPIREDATE`, the reseller-level listing
+  command. `is_success 1` with `exp_domains: N` proves the account can list
+  domains. The adapter now retries this command automatically when `type=list`
+  answers `415`; it still fails fast on `400`/`401`/`460`.
+- If `exp_domains: 0`, the domains may belong to a sub-reseller: add
+  `--as-subreseller=<username>` from **Account Settings > Sub-Reseller**.
+- `--top-domain` and `--domain` test whether the missing `domain` attribute is
+  the trigger. If either answers `200`, the standard `type=list` request is
+  missing a required attribute.
+- If `--expiredate` also answers `415`, the credential really is end-user or has
+  no reseller scope: contact OpenSRS support with the probe output.
+
+After changing the code or `.env`, rebuild/recreate the container
+(`docker compose up -d`, not `restart`) and run
+`php bin/registrars-sync.php --provider=opensrs`; a successful run reports
+`opensrs ok: N domains`.
 
 ### Registering from n8n (`SW_REGISTER`)
 

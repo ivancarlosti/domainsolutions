@@ -70,6 +70,27 @@ final class OpenSrsRegistrar extends AbstractRegistrar
             throw new RegistrarException('OpenSRS credentials are not configured.');
         }
 
+        try {
+            return $this->fetchDomainsByTypeList();
+        } catch (RegistrarException $e) {
+            // A reseller account can still get 415 for the legacy `type=list`
+            // command when OpenSRS resolves it through the end-user/cookie path.
+            // GET_DOMAINS_BY_EXPIREDATE is the reseller-level listing command.
+            if (!str_contains($e->getMessage(), '(code 415)')) {
+                throw $e;
+            }
+
+            return $this->fetchDomainsByExpiry();
+        }
+    }
+
+    /**
+     * Legacy `GET DOMAIN type=list`; kept first for accounts where it works.
+     *
+     * @return list<RegistrarDomain>
+     */
+    private function fetchDomainsByTypeList(): array
+    {
         $domains = [];
         for ($page = 0; $page < self::MAX_PAGES; $page++) {
             $data = $this->request([
@@ -105,15 +126,74 @@ final class OpenSrsRegistrar extends AbstractRegistrar
     }
 
     /**
-     * Sends an `action=GET`, `object=DOMAIN` command and returns the data_block map.
+     * Reseller-level listing: domains expiring in the range, with expiry flags.
+     *
+     * @return list<RegistrarDomain>
+     */
+    private function fetchDomainsByExpiry(): array
+    {
+        $expFrom = date('Y-m-d', strtotime(self::MIN_DAYS_TO_EXPIRY . ' days'));
+        $expTo = date('Y-m-d', strtotime(self::MAX_DAYS_TO_EXPIRY . ' days'));
+        $domains = [];
+
+        for ($page = 0; $page < self::MAX_PAGES; $page++) {
+            $data = $this->request([
+                'exp_from' => $expFrom,
+                'exp_to' => $expTo,
+                'limit' => self::PAGE_SIZE,
+                'page' => $page,
+            ], 'GET_DOMAINS_BY_EXPIREDATE');
+
+            $attributes = $data['attributes'] ?? null;
+            if (!is_array($attributes)) {
+                break;
+            }
+
+            $entries = $attributes['exp_domains'] ?? null;
+            if (!is_array($entries)) {
+                break;
+            }
+
+            $details = [];
+            $names = [];
+            foreach ($entries as $entry) {
+                if (!is_array($entry)) {
+                    continue;
+                }
+                $name = $entry['name'] ?? null;
+                if (!is_string($name) || trim($name) === '') {
+                    continue;
+                }
+                $name = strtolower(trim($name));
+                $names[] = $name;
+                $details[$name] = $entry;
+            }
+            if ($names === []) {
+                break;
+            }
+
+            foreach ($names as $name) {
+                $domains[] = $this->domain($name, $details[$name] ?? []);
+            }
+
+            if ($this->boolOrNull($attributes['remainder'] ?? null) !== true) {
+                break;
+            }
+        }
+
+        return $domains;
+    }
+
+    /**
+     * Sends an `object=DOMAIN` command and returns the data_block map.
      *
      * @param array<string, scalar> $attributes
      * @return array<string, mixed>
      */
-    private function request(array $attributes): array
+    private function request(array $attributes, string $action = 'GET'): array
     {
         // OpenSRS authenticates with md5(md5(body . key) . key) over the exact bytes POSTed.
-        $xml = OpenSrsEnvelope::compact('GET', $attributes);
+        $xml = OpenSrsEnvelope::compact($action, $attributes);
         $apiKey = $this->apiKey();
         $signature = md5(md5($xml . $apiKey) . $apiKey);
 
@@ -305,8 +385,9 @@ final class OpenSrsRegistrar extends AbstractRegistrar
     private function domain(string $name, array $details): RegistrarDomain
     {
         $expires = $this->date($this->scalar($details['expiredate'] ?? $details['expiry_date'] ?? null));
-        $autoRenew = $this->boolOrNull($details['auto_renew'] ?? null);
-        $letExpire = $this->boolOrNull($details['let_expire'] ?? null);
+        // `type=list` uses 0/1; GET_DOMAINS_BY_EXPIREDATE uses N/Y.
+        $autoRenew = $this->boolOrNull($details['auto_renew'] ?? $details['f_auto_renew'] ?? null);
+        $letExpire = $this->boolOrNull($details['let_expire'] ?? $details['f_let_expire'] ?? null);
         $locked = $this->boolOrNull($details['lock_state'] ?? $details['locked'] ?? null);
         $providerStatus = $this->scalar($details['status'] ?? $details['domain_status'] ?? null);
 

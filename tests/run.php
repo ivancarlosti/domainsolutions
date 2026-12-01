@@ -379,6 +379,25 @@ XML;
         md5(md5($compact . $key) . $key) !== md5(md5($body . $key) . $key),
         'a signature cannot be carried across layouts'
     );
+    checkSame(
+        $compact,
+        OpenSrsEnvelope::compact('LOOKUP', ['domain' => 'a.nu'], []),
+        'an empty top-level map must keep the bytes unchanged'
+    );
+
+    // The official get domain type=list example carries `domain` next to
+    // action/object, not inside attributes. The builder must be able to emit
+    // that shape so the probe can test it without hand-editing XML.
+    $topDomain = OpenSrsEnvelope::compact('GET', ['type' => 'list'], ['domain' => 'example.com']);
+    checkTrue(
+        str_contains($topDomain, '<item key="object">DOMAIN</item><item key="domain">example.com</item><item key="attributes">'),
+        'compact() must place top-level items between object and attributes'
+    );
+    $prettyTopDomain = OpenSrsEnvelope::pretty('GET', ['type' => 'list'], ['domain' => 'example.com']);
+    checkTrue(
+        str_contains($prettyTopDomain, '        <item key="domain">example.com</item>' . "\n" . '        <item key="attributes">'),
+        'pretty() must place top-level items between object and attributes'
+    );
 });
 
 test('OpenSRS pagination and API error surfacing', function (): void {
@@ -430,7 +449,13 @@ test('OpenSRS pagination and API error surfacing', function (): void {
         ['400', 'Could not get credentials for reseller ivan@ivancarlos.com.br.', 'not the account email', '400 = unknown reseller username'],
     ];
     foreach ($authCases as [$code, $text, $expected, $label]) {
-        $authError = new FakeHttpClient([new HttpResponse(200, [], $envelope('0', '0', [], $code, $text))]);
+        $responses = [new HttpResponse(200, [], $envelope('0', '0', [], $code, $text))];
+        if ($code === '415') {
+            // The adapter retries a 415 with GET_DOMAINS_BY_EXPIREDATE; both
+            // requests must fail before the actionable 415 message is surfaced.
+            $responses[] = new HttpResponse(200, [], $envelope('0', '0', [], $code, $text));
+        }
+        $authError = new FakeHttpClient($responses);
         $authMessage = '';
         try {
             (new OpenSrsRegistrar($authError))->fetchDomains();
@@ -443,6 +468,87 @@ test('OpenSRS pagination and API error surfacing', function (): void {
             $label
         );
     }
+});
+
+test('OpenSRS falls back to GET_DOMAINS_BY_EXPIREDATE on 415', function (): void {
+    $authError = '<?xml version="1.0" encoding="UTF-8"?>'
+        . '<!DOCTYPE OPS_envelope SYSTEM "ops.dtd">'
+        . '<OPS_envelope><header><version>0.9</version></header><body><data_block><dt_assoc>'
+        . '<item key="is_success">0</item>'
+        . '<item key="response_code">415</item>'
+        . '<item key="response_text">Authentication Error.</item>'
+        . '</dt_assoc></data_block></body></OPS_envelope>';
+    $expired = '<?xml version="1.0" encoding="UTF-8"?>'
+        . '<!DOCTYPE OPS_envelope SYSTEM "ops.dtd">'
+        . '<OPS_envelope><header><version>0.9</version></header><body><data_block><dt_assoc>'
+        . '<item key="is_success">1</item>'
+        . '<item key="response_code">200</item>'
+        . '<item key="response_text">Command Successful</item>'
+        . '<item key="attributes"><dt_assoc>'
+        . '<item key="page">1</item><item key="total">2</item><item key="remainder">0</item>'
+        . '<item key="exp_domains"><dt_array>'
+        . '<item key="0"><dt_assoc>'
+        . '<item key="name">first.example</item>'
+        . '<item key="expiredate">2027-01-01 00:00:00</item>'
+        . '<item key="f_auto_renew">Y</item>'
+        . '<item key="f_let_expire">N</item>'
+        . '</dt_assoc></item>'
+        . '<item key="1"><dt_assoc>'
+        . '<item key="name">second.example</item>'
+        . '<item key="expiredate">2026-01-01 00:00:00</item>'
+        . '<item key="f_auto_renew">N</item>'
+        . '<item key="f_let_expire">Y</item>'
+        . '</dt_assoc></item>'
+        . '</dt_array></item>'
+        . '</dt_assoc></item>'
+        . '</dt_assoc></data_block></body></OPS_envelope>';
+
+    $http = new FakeHttpClient([
+        new HttpResponse(200, [], $authError),
+        new HttpResponse(200, [], $expired),
+    ]);
+    $domains = (new OpenSrsRegistrar($http))->fetchDomains();
+
+    checkSame(2, count($domains));
+    checkSame('first.example', $domains[0]->domain);
+    checkSame(DomainStatus::Active, $domains[0]->status);
+    checkSame('2027-01-01', $domains[0]->expiresAt?->format('Y-m-d'));
+    checkSame(true, $domains[0]->autoRenew);
+    checkSame('auto_renew', $domains[0]->renewalMode);
+    checkSame('second.example', $domains[1]->domain);
+    checkSame(DomainStatus::Expired, $domains[1]->status);
+    checkSame(false, $domains[1]->autoRenew);
+    checkSame('let_expire', $domains[1]->renewalMode);
+
+    checkSame(2, count($http->requests));
+    checkTrue(
+        str_contains((string) $http->requests[1][2]['body'], '<item key="action">GET_DOMAINS_BY_EXPIREDATE</item>'),
+        'the fallback uses the reseller listing action'
+    );
+    checkTrue(
+        str_contains((string) $http->requests[1][2]['body'], '<item key="exp_from">')
+            && str_contains((string) $http->requests[1][2]['body'], '<item key="exp_to">'),
+        'the fallback sends the required expiry range'
+    );
+});
+
+test('OpenSRS does not fall back on a 401 signature failure', function (): void {
+    $authError = '<?xml version="1.0" encoding="UTF-8"?>'
+        . '<!DOCTYPE OPS_envelope SYSTEM "ops.dtd">'
+        . '<OPS_envelope><header><version>0.9</version></header><body><data_block><dt_assoc>'
+        . '<item key="is_success">0</item>'
+        . '<item key="response_code">401</item>'
+        . '<item key="response_text">Authentication Failed</item>'
+        . '</dt_assoc></data_block></body></OPS_envelope>';
+    $http = new FakeHttpClient([new HttpResponse(200, [], $authError)]);
+    $message = '';
+    try {
+        (new OpenSrsRegistrar($http))->fetchDomains();
+    } catch (\DomainSolutions\Registrar\RegistrarException $e) {
+        $message = $e->getMessage();
+    }
+    checkTrue(str_contains($message, '(code 401)'), '401 is not retried');
+    checkSame(1, count($http->requests), 'a bad signature must not trigger the listing fallback');
 });
 
 test('OpenProvider adapter reads the data.results envelope', function (): void {
