@@ -161,7 +161,8 @@ already stored on the **AWS credentials** page, or provide dedicated
 `AWS_REGISTRAR_*` credentials. The IAM principal needs
 `route53domains:ListDomains`.
 
-See [docs/registrars.md](docs/registrars.md).
+See [docs/registrars.md](docs/registrars.md#where-to-get-each-credential) for
+credential setup, validated IAM policies and troubleshooting.
 
 ## Scheduled jobs
 

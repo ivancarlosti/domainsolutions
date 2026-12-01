@@ -26,11 +26,243 @@ preserved in `registry_statuses`. Statuses containing `prohibited` (for example
 
 ## Configuration
 
-Set the provider variables from [configuration.md](configuration.md). A provider
-is skipped when its credentials are empty. Credentials are environment-only,
+Registrar credentials are read from environment variables (or their `*_FILE`
+secret variants) at boot. Put them in `docker/.env` and recreate the container
+with `docker compose up -d`; `restart` keeps the old environment. A provider is
+skipped when its credential source is not configured (empty environment values,
+or disabled AWS credential flags). Credentials are never editable in the browser,
 except that AWS Route 53 Domains can reuse the AWS credentials already stored on
-the **AWS credentials** page when `AWS_REGISTRAR_USE_DDNS_CREDENTIALS=true`; they
-are never editable in the browser.
+the **AWS credentials** page.
+
+### Where to get each credential
+
+#### ENOM
+
+1. Sign in to the ENOM reseller account at <https://cp.enom.com/>.
+2. Allow-list the server's egress IP under **Resellers > Manage > API** for the
+   live environment (the ENOM probe prints the address).
+3. Open <https://cp.enom.com/apitokens/> and generate an API token.
+4. Set `ENOM_UID` to the account login ID (not the e-mail address) and
+   `ENOM_API_TOKEN` to the generated token. `ENOM_PW` is only a legacy fallback
+   for password-only accounts and is ignored when `ENOM_API_TOKEN` is set.
+
+References: <https://api.enom.com/docs/api-tokens> and
+<https://support.enom.com/support/solutions/articles/201000065295-managing-your-api-access>.
+
+#### OpenSRS
+
+1. Sign in to the Reseller Control Panel as the **primary reseller**:
+   <https://manage.opensrs.com/> (live) or
+   <https://manage.test.opensrs.com/> (Horizon test).
+2. Use the login shown next to the profile icon. Sub-users cannot authenticate
+   to the API.
+3. Open **Account Settings > gear icon > API settings** and copy the API key.
+4. In **Account Settings > IP Access Rules > edit**, add the IPv4 address printed
+   by `php bin/opensrs-probe.php --lookup --check-ip`. The live environment
+   requires this; changes take up to 15 minutes.
+5. Set `OPENSRS_USERNAME` and `OPENSRS_API_KEY`. Live and test environments issue
+   different keys for the same username.
+
+References: <https://domains.opensrs.guide/docs/quickstart> and
+<https://support.opensrs.com/support/solutions/articles/201000063475-manage-opensrs-api-keys-and-ip-access-rules>.
+
+#### OpenProvider
+
+1. Sign in to the control panel at <https://cp.openprovider.eu/>.
+2. Open **Account overview > Contact persons**, select or create the contact
+   person that will call the API, open the **API** tab and enable API access.
+3. Use that contact person's username (e-mail) and password as
+   `OPENPROVIDER_USERNAME` and `OPENPROVIDER_PASSWORD`. These are not the
+   panel-only login credentials of an account without API access.
+
+References: <https://developer.openprovider.com/get-started.html> and
+<https://developer.openprovider.com/api-keys.html>.
+
+#### 101Domain
+
+1. Sign in to <https://my.101domain.com/> as the **Primary User** with 2FA or SSO
+   enabled. Sub-users cannot manage API keys.
+2. Open **My Account > Developer Tools - API & MCP**.
+3. Generate a key with at least the `domains:read` scope. Copy it immediately;
+   the full key is shown only once.
+4. Set `DOMAIN101_API_TOKEN`.
+
+Reference: <https://help.101domain.com/kb/how-to-get-api-keys>.
+
+#### AWS Route 53 Domains
+
+Route 53 Domains is the registrar service; it is separate from Route 53 DNS
+hosted zones. The adapter calls `ListDomains`, which returns the domain name,
+expiry, auto-renew and transfer lock, and always signs for `us-east-1`.
+
+1. Open the IAM console at <https://console.aws.amazon.com/iam/>.
+2. Create an IAM user (programmatic access) or role and attach the
+   **Route 53 Domains only** policy below, or the **DDNS + registrar** policy
+   when the same principal also updates Route 53 DNS records.
+3. Create an access key under **Security credentials > Access keys**
+   (<https://docs.aws.amazon.com/IAM/latest/UserGuide/access-key-self-managed.html>).
+4. Choose one credential source:
+   - `AWS_REGISTRAR_ACCESS_KEY_ID` + `AWS_REGISTRAR_SECRET_ACCESS_KEY`
+     (optionally `AWS_REGISTRAR_SESSION_TOKEN` for temporary credentials);
+   - `AWS_REGISTRAR_USE_DDNS_CREDENTIALS=true` to reuse the credentials stored
+     on the **AWS credentials** page (requires `APP_SECRET` to decrypt the
+     secret);
+   - `AWS_REGISTRAR_USE_DEFAULT_CREDENTIALS=true` to use the AWS SDK default
+     chain (environment, shared config, ECS task role or EC2 instance role).
+5. Confirm the domains are registered in the Route 53 Domains console
+   (<https://console.aws.amazon.com/route53/domains>) in the same AWS account.
+
+References: <https://docs.aws.amazon.com/Route53/latest/APIReference/API_domains_ListDomains.html>
+and <https://docs.aws.amazon.com/service-authorization/latest/reference/list_amazonroute53.html>.
+
+### AWS IAM policies
+
+The policies below were validated against the AWS service authorization
+reference: every action exists, the resources match the resource types the
+actions support, and `route53:ChangeResourceRecordSetsNormalizedRecordNames` is a
+valid multi-valued condition key for `ChangeResourceRecordSets`. A statement that
+puts `route53:GetChange` and `route53domains:ListDomains` together with
+`"Resource": "*"` is also valid; the policies below split them and scope
+`GetChange` to `arn:aws:route53:::change/*` for least privilege. Replace
+`Z0123456789ABCDEFGHIJ` with the hosted zone ID and `dns.example.com` with the
+DDNS suffix used by the approved FQDNs. The condition key semantics and
+normalization rules are documented at
+<https://docs.aws.amazon.com/Route53/latest/DeveloperGuide/specifying-conditions-route53.html>.
+
+#### Route 53 Domains only (registrar sync)
+
+`ListDomains` has no resource-level permissions, so `Resource` must be `*`.
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "Route53DomainsListing",
+      "Effect": "Allow",
+      "Action": "route53domains:ListDomains",
+      "Resource": "*"
+    }
+  ]
+}
+```
+
+#### DDNS only (Route 53 DNS record updates)
+
+`ChangeResourceRecordSets` and `ListResourceRecordSets` are scoped to one hosted
+zone. `GetChange` is scoped to the change ARN; the current adapter does not wait
+for propagation, but the permission is harmless and is required if an SDK
+waiter or future change tracking is added.
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "DdnsRecordChanges",
+      "Effect": "Allow",
+      "Action": [
+        "route53:ChangeResourceRecordSets",
+        "route53:ListResourceRecordSets"
+      ],
+      "Resource": "arn:aws:route53:::hostedzone/Z0123456789ABCDEFGHIJ",
+      "Condition": {
+        "ForAllValues:StringLike": {
+          "route53:ChangeResourceRecordSetsNormalizedRecordNames": [
+            "*.dns.example.com"
+          ]
+        }
+      }
+    },
+    {
+      "Sid": "DdnsChangeStatus",
+      "Effect": "Allow",
+      "Action": "route53:GetChange",
+      "Resource": "arn:aws:route53:::change/*"
+    }
+  ]
+}
+```
+
+#### DDNS + registrar (combined)
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "DdnsRecordChanges",
+      "Effect": "Allow",
+      "Action": [
+        "route53:ChangeResourceRecordSets",
+        "route53:ListResourceRecordSets"
+      ],
+      "Resource": "arn:aws:route53:::hostedzone/Z0123456789ABCDEFGHIJ",
+      "Condition": {
+        "ForAllValues:StringLike": {
+          "route53:ChangeResourceRecordSetsNormalizedRecordNames": [
+            "*.dns.example.com"
+          ]
+        }
+      }
+    },
+    {
+      "Sid": "DdnsChangeStatus",
+      "Effect": "Allow",
+      "Action": "route53:GetChange",
+      "Resource": "arn:aws:route53:::change/*"
+    },
+    {
+      "Sid": "Route53DomainsListing",
+      "Effect": "Allow",
+      "Action": "route53domains:ListDomains",
+      "Resource": "*"
+    }
+  ]
+}
+```
+
+Policy notes:
+
+- `ForAllValues:StringLike` applies to a multi-valued condition key. The DDNS
+  adapter sends one record change per request, so all values in the request must
+  match the pattern. `*` is an IAM wildcard, not a DNS wildcard.
+- The condition key exists only for `ChangeResourceRecordSets`;
+  `ForAllValues` evaluates to true when the key is absent, so
+  `ListResourceRecordSets` is still allowed by the same statement. Split it into
+  its own statement if you prefer the condition to appear only where it applies.
+- Condition values must be normalized: lowercase, no trailing dot, and special
+  DNS characters escaped as `\NNN` octal. `*.dns.example.com` allows any
+  subdomain under `dns.example.com`; use
+  `ForAllValues:StringEquals` with `["host.dns.example.com"]` for one record.
+  The IAM `*` matches across labels, so it also matches
+  `a.b.dns.example.com`; the approved FQDN list in the app remains the primary
+  restriction, or use exact names with `StringEquals`.
+- To match a **literal DNS wildcard record** named `*.dns.example.com`, use
+  `ForAllValues:StringEquals` with `["\\052.dns.example.com"]` in JSON
+  (`\052` is the octal code for `*`). The `StringLike` pattern above also matches
+  that record because the IAM `*` consumes the escaped prefix.
+- Add one statement per hosted zone, or put multiple hosted zone ARNs in the
+  `Resource` array. Add every allowed suffix to the condition array.
+- Optional hardening: add `route53:ChangeResourceRecordSetsActions` with
+  `["UPSERT", "DELETE"]` under `ForAllValues:StringEquals` to prevent `CREATE`;
+  the DDNS adapter only upserts and deletes.
+- `route53:GetChange` also accepts `"Resource": "*"`; the
+  `arn:aws:route53:::change/*` ARN is the least-privilege form.
+- Do not add `route53:ListHostedZones` or `route53:GetHostedZone`; the adapters
+  do not call them.
+
+### Apply and verify
+
+1. Add the variables to `docker/.env` (or the corresponding `_FILE` secrets).
+2. Recreate the container so the new environment is read:
+   `docker compose up -d` (not `restart`).
+3. Check one provider at a time:
+   `php bin/registrars-sync.php --provider=aws`,
+   `--provider=opensrs`, `--provider=enom`, `--provider=openprovider` or
+   `--provider=101domain`.
+4. OpenSRS only: `php bin/opensrs-probe.php --lookup --check-ip` proves the
+   username, signature and IP allow-list before the full sync.
 
 ## Sync semantics
 

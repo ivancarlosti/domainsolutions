@@ -602,6 +602,7 @@ test('AWS Route 53 Domains adapter pages on NextPageMarker and maps the summary 
     checkSame(DomainStatus::Expired, $domains[1]->status);
     checkSame(false, $domains[1]->autoRenew);
     checkSame(true, $domains[1]->locked);
+    checkSame('ListDomains', $mock->getLastCommand()?->getName(), 'the adapter only calls ListDomains');
 });
 
 test('AWS Route 53 Domains errors are actionable and never leak the access key', function (): void {

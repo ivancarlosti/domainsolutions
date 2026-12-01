@@ -149,21 +149,9 @@ credential source:
 
 `ListDomains` returns only the domain name, expiry, auto-renew and transfer lock;
 nameservers and provider status text are not available, so they are shown as
-`—` and the normalized status is derived from the expiry date. A minimal IAM
-policy for the read-only sync is:
-
-```json
-{
-  "Version": "2012-10-17",
-  "Statement": [
-    {
-      "Effect": "Allow",
-      "Action": ["route53domains:ListDomains"],
-      "Resource": "*"
-    }
-  ]
-}
-```
+`—` and the normalized status is derived from the expiry date. See
+[registrars.md](registrars.md#where-to-get-each-credential) for the credential
+steps and the validated registrar-only, DDNS-only and combined IAM policies.
 
 ## Alerts and SMTP
 
