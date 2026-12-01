@@ -1,19 +1,19 @@
 # Registrars
 
-The registrar pool normalizes domain data from four providers without hiding
+The registrar pool normalizes domain data from five providers without hiding
 which fields a provider actually returns.
 
 ## Capability matrix
 
-| Capability | ENOM | OpenSRS | OpenProvider | 101Domain |
-| --- | --- | --- | --- | --- |
-| Domain list | Yes | Yes | Yes | Yes |
-| Expiry | Yes | Yes | Yes | Yes |
-| Auto-renew | Yes | Yes | Yes | Yes |
-| Transfer lock | - | Yes | Yes | Derived |
-| Nameservers | - | - | Yes | Yes |
-| Status | Derived | Derived | Yes | Yes |
-| Maturity | stable | stable | stable | beta |
+| Capability | ENOM | OpenSRS | OpenProvider | 101Domain | AWS Route 53 Domains |
+| --- | --- | --- | --- | --- | --- |
+| Domain list | Yes | Yes | Yes | Yes | Yes |
+| Expiry | Yes | Yes | Yes | Yes | Yes |
+| Auto-renew | Yes | Yes | Yes | Yes | Yes |
+| Transfer lock | - | Yes | Yes | Derived | Yes |
+| Nameservers | - | - | Yes | Yes | - |
+| Status | Derived | Derived | Yes | Yes | Derived |
+| Maturity | stable | stable | stable | beta | stable |
 
 Fields a provider does not expose are shown as `—`. The normalized `status` is:
 
@@ -27,7 +27,9 @@ preserved in `registry_statuses`. Statuses containing `prohibited` (for example
 ## Configuration
 
 Set the provider variables from [configuration.md](configuration.md). A provider
-is skipped when its credentials are empty. Credentials are environment-only and
+is skipped when its credentials are empty. Credentials are environment-only,
+except that AWS Route 53 Domains can reuse the AWS credentials already stored on
+the **AWS credentials** page when `AWS_REGISTRAR_USE_DDNS_CREDENTIALS=true`; they
 are never editable in the browser.
 
 ## Sync semantics
@@ -67,7 +69,10 @@ syncs one provider.
   `ext_results` are merged per page (`limit=100`, `page` starts at 0, `remainder`
   drives pagination) and normalized into associative arrays. Only returned fields
   populate the domain, and `is_success=0` is reported as an error instead of an
-  empty list. Live accounts must whitelist the server IP in the OpenSRS panel.
+  empty list. When `type=list` answers `415` on a reseller profile, the adapter
+  retries `GET_DOMAINS_BY_EXPIREDATE` and reads `exp_domains` instead of treating
+  the account as empty. Live accounts must whitelist the server IP in the
+  OpenSRS panel.
 * **OpenProvider** - `POST /v1/auth/login` obtains a bearer token, then
   `GET /v1/domains?limit=100&offset=N` is paginated on `data.total`. Rows live
   in `data.results`; the adapter reads `registry_expiration_date`,
@@ -79,6 +84,19 @@ syncs one provider.
   `clientTransferProhibited` when no explicit lock field is returned. This
   provider is **beta** because its official API documentation is not publicly
   stable.
+* **AWS Route 53 Domains** - `ListDomains` (the Route 53 Domains registrar
+  service, not Route 53 DNS) is paginated on `NextPageMarker` with
+  `MaxItems=100`. Each `DomainSummary` returns `DomainName`, `Expiry`,
+  `AutoRenew` and `TransferLock`; there is no nameserver list or status text, so
+  the normalized status is derived from `Expiry`. Route 53 Domains is a global
+  service and the adapter always signs for `us-east-1`; the IAM principal needs
+  `route53domains:ListDomains`. Credentials come from
+  `AWS_REGISTRAR_ACCESS_KEY_ID`/`AWS_REGISTRAR_SECRET_ACCESS_KEY`, from the
+  stored Route 53 credentials when `AWS_REGISTRAR_USE_DDNS_CREDENTIALS=true`, or
+  from the AWS SDK default chain when
+  `AWS_REGISTRAR_USE_DEFAULT_CREDENTIALS=true`. Run
+  `php bin/registrars-sync.php --provider=aws` to test the credentials and list
+  the account.
 
 ## OpenSRS troubleshooting
 
@@ -110,7 +128,7 @@ command:
 
 | Code | Meaning | Usual cause |
 | --- | --- | --- |
-| 400 | `Could not get credentials for reseller X` | `OPENSRS_USERNAME` is not the reseller username (use the panel login, e.g. `ivancarlos`, not `user@example.com`) |
+| 400 | `Could not get credentials for reseller X` | `OPENSRS_USERNAME` is not the reseller username (use the panel login, e.g. `reseller-user`, not `user@example.com`) |
 | 400 | `Access denied: invalid IP address` | The printed `egress IP` is not covered by Account Settings > IP Access Rules (live host only) |
 | 401 | `Authentication Failed` | The reseller exists but the signature did not verify: the API key does not belong to that username (wrong environment, regenerated key, or a key from another profile) |
 | 410 | Reseller authentication error | API key or username rejected |

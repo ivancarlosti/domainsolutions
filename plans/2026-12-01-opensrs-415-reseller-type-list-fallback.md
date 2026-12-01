@@ -10,17 +10,17 @@
 
 ## Context
 
-A live probe on `iccsa01`, same container and egress IP
-(`54.232.160.218`), produced the pair below with `X-Username: ivancarlos`:
+A live probe on `app-host`, same container and egress IP
+(`203.0.113.10`), produced the pair below with `X-Username: reseller-user`:
 
 - `--lookup --check-ip` -> `is_success 1`, `response_code 210`;
 - default `GET DOMAIN type=list` -> `is_success 0`, `response_code 415`,
   `response_text Authentication Error.`, an empty `domain_list`, and
   `mwi_reset_password_allowed` = `0`.
 
-The RCP for the same login (`manage.opensrs.com`, `ivancarlos`) shows
+The RCP for the same login (`manage.opensrs.com`, `reseller-user`) shows
 **Account Settings > API settings** with a 112-character key and an
-`allow 54.232.160.218/32` IP rule. That proves this is a reseller profile, so
+`allow 203.0.113.10/32` IP rule. That proves this is a reseller profile, so
 the previous "the credential is an end-user one" explanation does not fit:
 `LOOKUP` and `type=list` use the same username, key and IP, and the reply does
 not carry an end-user marker. The `415` is scoped to the legacy `type=list`

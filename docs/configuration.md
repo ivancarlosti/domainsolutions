@@ -107,9 +107,13 @@ table. `RESTRICT_USERS` is the deprecated former name and is still read when
 | `OPENSRS_USERNAME`, `OPENSRS_API_KEY`, `OPENSRS_API_URL` | OpenSRS |
 | `OPENPROVIDER_USERNAME`, `OPENPROVIDER_PASSWORD`, `OPENPROVIDER_API_URL` | OpenProvider |
 | `DOMAIN101_API_TOKEN`, `DOMAIN101_API_URL` | 101Domain (beta) |
+| `AWS_REGISTRAR_ACCESS_KEY_ID`, `AWS_REGISTRAR_SECRET_ACCESS_KEY`, `AWS_REGISTRAR_SESSION_TOKEN` | AWS Route 53 Domains (explicit credentials) |
+| `AWS_REGISTRAR_USE_DDNS_CREDENTIALS`, `AWS_REGISTRAR_USE_DEFAULT_CREDENTIALS` | AWS Route 53 Domains (stored Route 53 credentials or SDK default chain) |
 | `REGISTRAR_TIMEOUT` | HTTP timeout for provider calls |
 
-A provider is configured only when its credential pair/token is non-empty.
+A provider is configured only when its credential pair/token is non-empty. AWS
+Route 53 Domains is also configured by its stored-credentials or SDK-default-chain
+flags.
 
 ENOM authenticates with `uid` + `pw`, where an API token **replaces the
 password**: set `ENOM_API_TOKEN` (created at <https://cp.enom.com/apitokens/>)
@@ -130,6 +134,36 @@ panel. Set it to `https://horizon.opensrs.net:55443` to use the test environment
 Test and live profiles each have their own API key. `php bin/opensrs-probe.php`
 prints the signed request and the raw reply to debug authentication failures; see
 [registrars.md](registrars.md#opensrs-troubleshooting).
+
+**AWS Route 53 Domains** reads the registrar service, not Route 53 DNS hosted
+zones. The IAM principal needs `route53domains:ListDomains`; the client always
+signs for `us-east-1`, because Route 53 Domains is a global service. Choose one
+credential source:
+
+1. `AWS_REGISTRAR_ACCESS_KEY_ID` + `AWS_REGISTRAR_SECRET_ACCESS_KEY` (and
+   optionally `AWS_REGISTRAR_SESSION_TOKEN`) for a dedicated key;
+2. `AWS_REGISTRAR_USE_DDNS_CREDENTIALS=true` to reuse the AWS credentials stored
+   on the **AWS credentials** page (requires `APP_SECRET` to decrypt the secret);
+3. `AWS_REGISTRAR_USE_DEFAULT_CREDENTIALS=true` to use the AWS SDK default chain
+   (environment, shared config, ECS task role or EC2 instance role).
+
+`ListDomains` returns only the domain name, expiry, auto-renew and transfer lock;
+nameservers and provider status text are not available, so they are shown as
+`—` and the normalized status is derived from the expiry date. A minimal IAM
+policy for the read-only sync is:
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Action": ["route53domains:ListDomains"],
+      "Resource": "*"
+    }
+  ]
+}
+```
 
 ## Alerts and SMTP
 

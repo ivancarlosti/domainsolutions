@@ -123,7 +123,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 $smtpConfigured = MailerFactory::isConfigured($settings);
 $smtpSecret = $settings->secret('smtp_password');
 $migrationCount = (int) ($app->db->scalar('SELECT COUNT(*) FROM schema_migrations') ?? 0);
-$registrarMeta = (new RegistrarPool())->metadata();
+$registrarMeta = (new RegistrarPool(null, $factory->credentials()))->metadata();
 
 $view->head($view->t('settings.title'), 'app-page');
 $view->nav('settings', $user);
@@ -230,7 +230,7 @@ if (!Crypto::isConfigured()) {
                 <dd><?= $provider['configured'] ? $view->badge($view->t('registrars.configured'), 'success') : $view->badge($view->t('registrars.not_configured'), 'neutral') ?></dd>
             <?php endforeach; ?>
         </dl>
-        <p class="muted small mono">ENOM_UID, ENOM_API_TOKEN, OPENSRS_USERNAME, OPENSRS_API_KEY, OPENPROVIDER_USERNAME, OPENPROVIDER_PASSWORD, DOMAIN101_API_TOKEN</p>
+        <p class="muted small mono">ENOM_UID, ENOM_API_TOKEN, OPENSRS_USERNAME, OPENSRS_API_KEY, OPENPROVIDER_USERNAME, OPENPROVIDER_PASSWORD, DOMAIN101_API_TOKEN, AWS_REGISTRAR_ACCESS_KEY_ID, AWS_REGISTRAR_SECRET_ACCESS_KEY, AWS_REGISTRAR_SESSION_TOKEN, AWS_REGISTRAR_USE_DDNS_CREDENTIALS, AWS_REGISTRAR_USE_DEFAULT_CREDENTIALS</p>
     </section>
 
     <section class="card">

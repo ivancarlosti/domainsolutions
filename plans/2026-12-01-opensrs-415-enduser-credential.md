@@ -14,10 +14,10 @@
 ## Context
 
 A live deployment reported this exact pair from `bin/opensrs-probe.php` on the
-live host, from the same container and IP (`54.232.160.218`):
+live host, from the same container and IP (`203.0.113.10`):
 
 - `--lookup --check-ip` → `is_success 1`, `response_code 210`
-  (`Domain available`), 403-byte signed body, `X-Username: ivancarlos`;
+  (`Domain available`), 403-byte signed body, `X-Username: reseller-user`;
 - the default payload (`GET DOMAIN type=list`, 505 bytes) →
   `is_success 0`, `response_code 415`, `response_text Authentication Error.`;
 

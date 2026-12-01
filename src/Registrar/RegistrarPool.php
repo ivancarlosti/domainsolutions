@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace DomainSolutions\Registrar;
 
+use DomainSolutions\Dns\AwsCredentialsRepository;
 use DomainSolutions\Http\CurlHttpClient;
 
 final class RegistrarPool
@@ -14,7 +15,7 @@ final class RegistrarPool
     /**
      * @param array<string, RegistrarInterface>|null $registrars
      */
-    public function __construct(?array $registrars = null)
+    public function __construct(?array $registrars = null, ?AwsCredentialsRepository $awsCredentials = null)
     {
         if ($registrars !== null) {
             $this->registrars = $registrars;
@@ -27,6 +28,7 @@ final class RegistrarPool
             'opensrs' => new OpenSrsRegistrar($http),
             'openprovider' => new OpenProviderRegistrar($http),
             '101domain' => new Domain101Registrar($http),
+            'aws' => new AwsRoute53DomainsRegistrar($http, $awsCredentials),
         ];
     }
 

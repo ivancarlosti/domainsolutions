@@ -6,7 +6,8 @@ require __DIR__ . '/bootstrap.php';
 
 $options = getopt('', ['provider::']);
 $repository = new \DomainSolutions\Registrar\RegistrarRepository($db, $app->clock);
-$pool = new \DomainSolutions\Registrar\RegistrarPool();
+$awsCredentials = new \DomainSolutions\Dns\AwsCredentialsRepository($db);
+$pool = new \DomainSolutions\Registrar\RegistrarPool(null, $awsCredentials);
 $service = new \DomainSolutions\Registrar\RegistrarSyncService($repository, $pool, $root);
 
 $results = [];

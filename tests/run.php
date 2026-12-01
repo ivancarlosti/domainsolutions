@@ -20,12 +20,18 @@ putenv('DOMAIN101_API_TOKEN=101-test-token');
 require dirname(__DIR__) . '/vendor/autoload.php';
 require_once dirname(__DIR__) . '/dbconfig.php';
 
+use Aws\Command;
+use Aws\Exception\AwsException;
+use Aws\MockHandler;
+use Aws\Result;
+use Aws\Route53Domains\Route53DomainsClient;
 use DomainSolutions\Auth\Recaptcha;
 use DomainSolutions\Ddns\ApprovedFqdn;
 use DomainSolutions\Http\CurlHttpClient;
 use DomainSolutions\Http\HttpClientInterface;
 use DomainSolutions\Http\HttpResponse;
 use DomainSolutions\I18n\Translator;
+use DomainSolutions\Registrar\AwsRoute53DomainsRegistrar;
 use DomainSolutions\Registrar\Domain101Registrar;
 use DomainSolutions\Registrar\DomainStatus;
 use DomainSolutions\Registrar\EnomRegistrar;
@@ -446,7 +452,7 @@ test('OpenSRS pagination and API error surfacing', function (): void {
     $authCases = [
         ['415', 'Authentication Error.', 'reseller login that owns OPENSRS_API_KEY', '415 = credential resolved to an end-user'],
         ['401', 'Authentication Failed', 'rejected the signature', '401 = known reseller, bad signature'],
-        ['400', 'Could not get credentials for reseller ivan@ivancarlos.com.br.', 'not the account email', '400 = unknown reseller username'],
+        ['400', 'Could not get credentials for reseller reseller@example.com.', 'not the account email', '400 = unknown reseller username'],
     ];
     foreach ($authCases as [$code, $text, $expected, $label]) {
         $responses = [new HttpResponse(200, [], $envelope('0', '0', [], $code, $text))];
@@ -549,6 +555,76 @@ test('OpenSRS does not fall back on a 401 signature failure', function (): void 
     }
     checkTrue(str_contains($message, '(code 401)'), '401 is not retried');
     checkSame(1, count($http->requests), 'a bad signature must not trigger the listing fallback');
+});
+
+test('AWS Route 53 Domains adapter pages on NextPageMarker and maps the summary fields', function (): void {
+    $mock = new MockHandler([
+        new Result([
+            'Domains' => [[
+                'DomainName' => 'alpha.example',
+                'AutoRenew' => true,
+                'TransferLock' => false,
+                'Expiry' => new DateTimeImmutable('2035-02-01T00:00:00Z'),
+            ]],
+            'NextPageMarker' => 'page-2',
+        ]),
+        new Result([
+            'Domains' => [[
+                'DomainName' => 'beta.example',
+                'AutoRenew' => false,
+                'TransferLock' => true,
+                'Expiry' => new DateTimeImmutable('2020-01-01T00:00:00Z'),
+            ]],
+            'NextPageMarker' => null,
+        ]),
+    ]);
+    $client = new Route53DomainsClient([
+        'version' => 'latest',
+        'region' => 'us-east-1',
+        'credentials' => ['key' => 'AKIAEXAMPLE', 'secret' => 'example-secret'],
+        'handler' => $mock,
+    ]);
+    $registrar = new AwsRoute53DomainsRegistrar(new FakeHttpClient([]), null, $client);
+    checkTrue($registrar->configured(), 'an injected client means the provider is configured');
+    checkSame('aws', $registrar->id());
+    checkTrue($registrar->capabilities()->lock, 'ListDomains returns TransferLock');
+    checkTrue(!$registrar->capabilities()->nameservers, 'ListDomains returns no nameservers');
+
+    $domains = $registrar->fetchDomains();
+    checkSame(2, count($domains));
+    checkSame('alpha.example', $domains[0]->domain);
+    checkSame(DomainStatus::Active, $domains[0]->status);
+    checkSame('2035-02-01', $domains[0]->expiresAt?->format('Y-m-d'));
+    checkSame(true, $domains[0]->autoRenew);
+    checkSame(false, $domains[0]->locked);
+    checkSame([], $domains[0]->nameservers);
+    checkSame('beta.example', $domains[1]->domain);
+    checkSame(DomainStatus::Expired, $domains[1]->status);
+    checkSame(false, $domains[1]->autoRenew);
+    checkSame(true, $domains[1]->locked);
+});
+
+test('AWS Route 53 Domains errors are actionable and never leak the access key', function (): void {
+    $mock = new MockHandler([
+        new AwsException('Access denied for AKIAEXAMPLE1234567890', new Command('ListDomains'), [
+            'code' => 'AccessDeniedException',
+        ]),
+    ]);
+    $client = new Route53DomainsClient([
+        'version' => 'latest',
+        'region' => 'us-east-1',
+        'credentials' => ['key' => 'AKIAEXAMPLE', 'secret' => 'example-secret'],
+        'handler' => $mock,
+    ]);
+    $registrar = new AwsRoute53DomainsRegistrar(new FakeHttpClient([]), null, $client);
+    $message = '';
+    try {
+        $registrar->fetchDomains();
+    } catch (\DomainSolutions\Registrar\RegistrarException $e) {
+        $message = $e->getMessage();
+    }
+    checkTrue(str_contains($message, 'route53domains:ListDomains'), 'permission hint is shown');
+    checkTrue(!str_contains($message, 'AKIAEXAMPLE1234567890'), 'the access key is redacted');
 });
 
 test('OpenProvider adapter reads the data.results envelope', function (): void {

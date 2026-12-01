@@ -14,7 +14,7 @@ $ddnsCounts = $factory->ddnsRepository()->counts($silentHours);
 $domainCounts = $factory->registrars()->counts();
 $alertCount = $factory->alertRepository()->activeCount();
 $recentLogs = $factory->ddnsRepository()->recentLogs(8);
-$registrarMeta = (new \DomainSolutions\Registrar\RegistrarPool())->metadata();
+$registrarMeta = (new \DomainSolutions\Registrar\RegistrarPool(null, $factory->credentials()))->metadata();
 $configuredRegistrars = array_filter($registrarMeta, static fn (array $m): bool => $m['configured']);
 
 try {

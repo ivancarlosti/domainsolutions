@@ -77,9 +77,9 @@ in `.env` changes the signature and produces the same 415.
 
 | Request | Code | Text |
 | --- | --- | --- |
-| `X-Username: ivancarlos` + wrong key | 401 | `Authentication Failed` |
-| `X-Username: ivan@ivancarlos.com.br` + key | 400 | `Could not get credentials for reseller ivan@ivancarlos.com.br.` |
-| `X-Username: ivancarlos ` (trailing space) | 400 | `Could not get credentials for reseller ivancarlos .` |
+| `X-Username: reseller-user` + wrong key | 401 | `Authentication Failed` |
+| `X-Username: reseller@example.com` + key | 400 | `Could not get credentials for reseller reseller@example.com.` |
+| `X-Username: reseller-user ` (trailing space) | 400 | `Could not get credentials for reseller reseller-user .` |
 | signature computed over other bytes / uppercase key | 401 | `Authentication Failed` |
 | `X-API-Key` only, no `X-Username` | 460 | `Missing X-Username: header` |
 | `X-Username` only, no `X-Signature` | 460 | `Missing X-Signature: header` |

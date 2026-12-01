@@ -11,7 +11,7 @@ use DomainSolutions\ServiceFactory;
 
 $factory = new ServiceFactory($app);
 $repository = $factory->registrars();
-$pool = new RegistrarPool();
+$pool = new RegistrarPool(null, $factory->credentials());
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     Session::requireCsrf($_POST['csrf'] ?? null);

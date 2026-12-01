@@ -58,7 +58,11 @@ final class ServiceFactory
 
     public function registrarSync(): RegistrarSyncService
     {
-        return $this->registrarSync ??= new RegistrarSyncService($this->registrars(), new RegistrarPool(), $this->app->root);
+        return $this->registrarSync ??= new RegistrarSyncService(
+            $this->registrars(),
+            new RegistrarPool(null, $this->credentials()),
+            $this->app->root
+        );
     }
 
     public function alertRepository(): AlertRepository

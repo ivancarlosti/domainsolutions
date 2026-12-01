@@ -37,7 +37,7 @@ AWS' published sample key), never production data.
 
 | AWS credentials | Registrar domain pool |
 | --- | --- |
-| [![Encrypted Route 53 credentials and approved FQDN patterns](docs/screenshots/05-manage-aws.png)](docs/screenshots/05-manage-aws.png) | [![Registrar pool across ENOM, OpenSRS, OpenProvider and 101Domain](docs/screenshots/06-registrars.png)](docs/screenshots/06-registrars.png) |
+| [![Encrypted Route 53 credentials and approved FQDN patterns](docs/screenshots/05-manage-aws.png)](docs/screenshots/05-manage-aws.png) | [![Registrar pool across supported providers](docs/screenshots/06-registrars.png)](docs/screenshots/06-registrars.png) |
 
 | Alerts | Users |
 | --- | --- |
@@ -54,7 +54,7 @@ AWS' published sample key), never production data.
 | Dashboard | DDNS health, domain renewals, active alerts and provider status |
 | DDNS | IPv4/IPv6 hostnames, hashed client credentials, TTL, enable/disable, logs |
 | AWS credentials | Encrypted Route 53 credentials, approved FQDN patterns, connection test |
-| Registrars | Unified ENOM, OpenSRS, OpenProvider and 101Domain domain pool |
+| Registrars | Unified ENOM, OpenSRS, OpenProvider, 101Domain and AWS Route 53 Domains pool |
 | Alerts | SMTP-configurable domain expiry and silent-client notifications |
 | Users | Accounts allowed to sign in (SSO registry; environment credentials in `account` mode) |
 | Settings | Defaults, alert rules, SMTP, runtime health |
@@ -71,6 +71,7 @@ Simplified Chinese, Hindi and Arabic (RTL), with light, dark and system themes.
 * An AWS Route 53 hosted zone for DDNS
 * Optional: Keycloak for SSO
 * Optional: ENOM, OpenSRS, OpenProvider or 101Domain reseller credentials
+* Optional: AWS Route 53 Domains credentials (or reuse the stored Route 53 credentials)
 
 ## Quick start
 
@@ -148,10 +149,17 @@ See [docs/ddns.md](docs/ddns.md) and [docs/api.md](docs/api.md).
 | OpenSRS | Yes | Yes | Yes | Yes | - | status is derived; list returns no nameservers |
 | OpenProvider | Yes | Yes | Yes | Yes | Yes | full capability set |
 | 101Domain | Yes | Yes | Yes | Derived | Yes | **beta** |
+| AWS Route 53 Domains | Yes | Yes | Yes | Yes | - | status derived from expiry; IAM needs `route53domains:ListDomains` |
 
 Fields a provider does not return are displayed as `—`; they are never guessed.
 A sync upserts domains, tracks `last_seen_at`, and soft-deletes missing domains
 only after a fully successful response.
+
+AWS Route 53 Domains uses the Route 53 Domains API (`ListDomains`), not Route 53
+DNS. Set `AWS_REGISTRAR_USE_DDNS_CREDENTIALS=true` to reuse the AWS credentials
+already stored on the **AWS credentials** page, or provide dedicated
+`AWS_REGISTRAR_*` credentials. The IAM principal needs
+`route53domains:ListDomains`.
 
 See [docs/registrars.md](docs/registrars.md).
 

@@ -189,7 +189,7 @@ function probe_parse(string $body): array
 function probe_hints(?string $code, string $text): array
 {
     $measured = [
-        '400' => 'OpenSRS does not know this reseller username ("Could not get credentials for reseller X"): use the panel login exactly; a trailing space shows up as "reseller ivancarlos .".',
+        '400' => 'OpenSRS does not know this reseller username ("Could not get credentials for reseller X"): use the panel login exactly; a trailing space shows up as "reseller reseller-user .".',
         '401' => 'The reseller exists but the signature did not verify: the API key does not belong to this username. Test and live keys differ, and re-generating a key invalidates the previous one.',
         '410' => 'Reseller authentication error: the credential was rejected as a reseller login.',
         '415' => 'OpenSRS resolved this command to an end-user (registrant) profile instead of the reseller profile: check that X-Username is the primary reseller login that owns the API key, not the account email, a sub-user or a domain customer login. If the RCP shows Account Settings > API settings for this login, the credential is a reseller one and the command itself can be taking the end-user/cookie path: test --expiredate (GET_DOMAINS_BY_EXPIREDATE, the reseller listing command) and --top-domain=<a domain in the account> (the official type=list example carries a top-level domain) before changing credentials.',
@@ -354,7 +354,7 @@ if (preg_match('/^[A-Za-z0-9]{16,256}$/', $apiKey) !== 1) {
     $warnings[] = 'OPENSRS_API_KEY is not a plain alphanumeric token; check for spaces, quotes or a truncated copy.';
 }
 if (str_contains($username, '@')) {
-    $warnings[] = 'OPENSRS_USERNAME looks like an email address; OpenSRS expects the reseller username (the login shown next to the profile icon, e.g. "ivancarlos").';
+    $warnings[] = 'OPENSRS_USERNAME looks like an email address; OpenSRS expects the reseller username (the login shown next to the profile icon, e.g. "reseller-user").';
 }
 
 $isLookup = array_key_exists('lookup', $options);

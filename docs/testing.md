@@ -22,7 +22,8 @@ composer test
 * domain status normalization, including prohibited-status locks and expiry
 * secret encryption round-trip and masking
 * locale completeness, placeholder parity, negotiation and RTL direction
-* ENOM, OpenSRS, OpenProvider and 101Domain adapters against fixtures
+* ENOM, OpenSRS, OpenProvider, 101Domain and AWS Route 53 Domains adapters
+  (the AWS test uses the SDK `MockHandler`, the others use fixtures)
 * the authentication configuration matrix and the reCAPTCHA verifier
 * the existing SSO helper suite
 

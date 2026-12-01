@@ -266,7 +266,7 @@ final class OpenSrsRegistrar extends AbstractRegistrar
         }
         if ($code === 400 && stripos($detail, 'credentials for reseller') !== false) {
             return ' - OpenSRS does not know this reseller username: use the login shown in the panel'
-                . ' (e.g. `ivancarlos`), not the account email, and remove trailing spaces.' . $probe;
+                . ' (e.g. `reseller-user`), not the account email, and remove trailing spaces.' . $probe;
         }
         if ($code === 400 && stripos($detail, 'ip') !== false) {
             return ' - the request arrived from an IP that is not allowed: add the address printed by'
