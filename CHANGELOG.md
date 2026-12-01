@@ -1,3 +1,15 @@
+# [8.6.0](https://github.com/ivancarlosti/domainsolutions/compare/v8.5.1...v8.6.0) (2026-12-01)
+
+
+### Bug Fixes
+
+* **registrars:** read ENOM tokens/GetDomains and OpenProvider data.results ([3e22265](https://github.com/ivancarlosti/domainsolutions/commit/3e22265b6bc69e7e59cd2e3bb2bfad14ac549699))
+
+
+### Features
+
+* **registrars:** add ENOM and OpenProvider diagnostic probes ([8f9b4e8](https://github.com/ivancarlosti/domainsolutions/commit/8f9b4e840cac69091a922fac48feca54461559b7))
+
 ## [8.5.1](https://github.com/ivancarlosti/domainsolutions/compare/v8.5.0...v8.5.1) (2026-12-01)
 
 # [8.5.0](https://github.com/ivancarlosti/domainsolutions/compare/v8.4.0...v8.5.0) (2026-11-30)
