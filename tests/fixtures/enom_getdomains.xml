@@ -2,27 +2,28 @@
 <interface-response>
   <ErrCount>0</ErrCount>
   <GetDomains>
-    <DomainCount>3</DomainCount>
-    <Domains>
-      <Domain>
-        <DomainID>101</DomainID>
-        <DomainName>alpha.example</DomainName>
-        <ExpirationDate>2027-02-01</ExpirationDate>
-        <Status>Active</Status>
-      </Domain>
-      <Domain>
-        <DomainID>102</DomainID>
-        <DomainName>beta.example</DomainName>
-        <ExpirationDate>2020-01-01</ExpirationDate>
-        <Status>Expired</Status>
-      </Domain>
-      <Domain>
-        <DomainID>103</DomainID>
-        <SLD>gamma</SLD>
-        <TLD>example</TLD>
-        <ExpirationDate>2027-09-10</ExpirationDate>
-        <Status>Registered</Status>
-      </Domain>
-    </Domains>
+    <domain-list type="Registered">
+      <domain>
+        <DomainNameID>340691704</DomainNameID>
+        <sld>alpha</sld>
+        <tld>example</tld>
+        <ns-status>YES</ns-status>
+        <expiration-date>2027-02-01</expiration-date>
+        <auto-renew>No</auto-renew>
+      </domain>
+      <domain>
+        <DomainNameID>340691705</DomainNameID>
+        <sld>beta</sld>
+        <tld>example</tld>
+        <ns-status>NO</ns-status>
+        <expiration-date>2020-01-01</expiration-date>
+        <auto-renew>Yes</auto-renew>
+      </domain>
+    </domain-list>
+    <EndPosition>2</EndPosition>
+    <NextRecords></NextRecords>
+    <StartPosition>1</StartPosition>
+    <DomainCount>2</DomainCount>
+    <TotalDomainCount>2</TotalDomainCount>
   </GetDomains>
 </interface-response>

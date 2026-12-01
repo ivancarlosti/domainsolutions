@@ -230,7 +230,7 @@ if (!Crypto::isConfigured()) {
                 <dd><?= $provider['configured'] ? $view->badge($view->t('registrars.configured'), 'success') : $view->badge($view->t('registrars.not_configured'), 'neutral') ?></dd>
             <?php endforeach; ?>
         </dl>
-        <p class="muted small mono">ENOM_UID, ENOM_PW, OPENSRS_USERNAME, OPENSRS_API_KEY, OPENPROVIDER_USERNAME, OPENPROVIDER_PASSWORD, DOMAIN101_API_TOKEN</p>
+        <p class="muted small mono">ENOM_UID, ENOM_API_TOKEN, OPENSRS_USERNAME, OPENSRS_API_KEY, OPENPROVIDER_USERNAME, OPENPROVIDER_PASSWORD, DOMAIN101_API_TOKEN</p>
     </section>
 
     <section class="card">

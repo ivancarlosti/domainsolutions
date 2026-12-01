@@ -1,15 +1,30 @@
 {
-  "data": [
-    {
-      "id": 301,
-      "domain": { "name": "delta", "extension": "example" },
-      "status": "active",
-      "expiration_date": "2027-03-01",
-      "renewal_date": "2027-02-01",
-      "auto_renew": true,
-      "is_locked": false,
-      "nameservers": ["ns1.example", "ns2.example"]
-    }
-  ],
-  "meta": { "total": 1 }
+  "code": 0,
+  "data": {
+    "total": 2,
+    "results": [
+      {
+        "id": 301,
+        "domain": { "name": "delta", "extension": "example" },
+        "status": "ACT",
+        "registry_expiration_date": "2027-03-01",
+        "renewal_date": "2027-02-01",
+        "autorenew": true,
+        "is_locked": false,
+        "name_servers": ["ns1.example", "ns2.example"],
+        "registry_statuses": ["active"]
+      },
+      {
+        "id": 302,
+        "domain": { "name": "epsilon", "extension": "example" },
+        "status": "EXP",
+        "registry_expiration_date": "2020-01-01",
+        "renewal_date": "2019-12-01",
+        "autorenew": false,
+        "name_servers": [],
+        "registry_statuses": ["clientTransferProhibited"]
+      }
+    ]
+  },
+  "desc": ""
 }

@@ -9,10 +9,10 @@ which fields a provider actually returns.
 | --- | --- | --- | --- | --- |
 | Domain list | Yes | Yes | Yes | Yes |
 | Expiry | Yes | Yes | Yes | Yes |
-| Auto-renew | - | Yes | Yes | Yes |
+| Auto-renew | Yes | Yes | Yes | Yes |
 | Transfer lock | - | Yes | Yes | Derived |
 | Nameservers | - | - | Yes | Yes |
-| Status | Yes | Derived | Yes | Yes |
+| Status | Derived | Derived | Yes | Yes |
 | Maturity | stable | stable | stable | beta |
 
 Fields a provider does not expose are shown as `—`. The normalized `status` is:
@@ -50,8 +50,14 @@ syncs one provider.
 
 ## Provider notes
 
-* **ENOM** - `GetDomains` is requested as XML via POST. The adapter reads
-  `DomainName`, `SLD`/`TLD`, expiry and status when present.
+* **ENOM** - `GetDomains` is requested as XML via POST with `uid` and `pw`, where
+  an **API token replaces the password** (`ENOM_API_TOKEN`, legacy `ENOM_PW`).
+  `uid` is the account login ID. The call sends `Tab=IOwn`, `Display=100`,
+  `Start` and `OrderBy=SLD` explicitly (the server default is 25) and pages on
+  `TotalDomainCount`/`NextRecords`. Each `<domain>` carries `sld` + `tld`,
+  `DomainNameID`, `expiration-date` and `auto-renew`; there is no status field,
+  so the normalized status is derived from the expiry date, and lock/nameserver
+  columns stay empty.
 * **OpenSRS** - the live RWI host `rr-n1-tor.opensrs.net:55443` is the default
   (`horizon.opensrs.net` is the test environment). Requests use the XCP OPS
   envelope with `action=GET`, `object=DOMAIN` and `attributes.type=list`,
@@ -63,7 +69,11 @@ syncs one provider.
   populate the domain, and `is_success=0` is reported as an error instead of an
   empty list. Live accounts must whitelist the server IP in the OpenSRS panel.
 * **OpenProvider** - `POST /v1/auth/login` obtains a bearer token, then
-  `GET /v1/domains` is paginated.
+  `GET /v1/domains?limit=100&offset=N` is paginated on `data.total`. Rows live
+  in `data.results`; the adapter reads `registry_expiration_date`,
+  `renewal_date`, `autorenew`, `name_servers`, `status` (`ACT`, `PEN`, `EXP`,
+  ...) and `registry_statuses`. A non-zero `code`, a `desc` mentioning
+  maintenance, or an HTTP error is reported instead of an empty list.
 * **101Domain** - `GET /v1/domains?page=&per_page=` is paginated and limited to 50
   per page. Lock state is derived from registry statuses such as
   `clientTransferProhibited` when no explicit lock field is returned. This
@@ -320,6 +330,56 @@ Matching `body bytes` and `body md5` prove both clients signed the same request;
 `--expect` then reports `MATCH` and exits `0`. A different `body md5` means the
 request differs (layout or content), not the formula - re-sign the captured bytes
 rather than comparing two hashes that cover different bodies.
+
+## ENOM troubleshooting
+
+ENOM authenticates every `interface.asp` call with `uid` + `pw`. An **API token
+replaces the password in `pw`**; there is no separate token parameter. `uid` is
+the account login ID, not the e-mail address.
+
+```bash
+php bin/enom-probe.php                    # CheckLogin, one GetDomains page, then the adapter
+php bin/enom-probe.php --raw              # print both raw replies
+php bin/enom-probe.php --check-ip         # ENOM can require this IP to be allowed
+php bin/enom-probe.php --test             # same credentials against resellertest.enom.com
+```
+
+The probe prints the credential source (`ENOM_API_TOKEN` or `ENOM_PW`), masked,
+and separates the three causes of "0 domains":
+
+| Symptom | Meaning |
+| --- | --- |
+| `Login: False` / `ErrCount 1` | the credential pair is rejected: wrong `uid`, revoked token, or IP not allowed |
+| `TotalDomainCount` > 0 but no `<domain>` nodes | the response shape changed, and the adapter would report 0 without an error |
+| `TotalDomainCount` 0 | the account has no domains under the `I own` tab |
+
+Tokens are created per user at <https://cp.enom.com/apitokens/>, can coexist, and
+can be revoked individually, so a rotation only needs a new value in
+`ENOM_API_TOKEN` and a container restart (`docker compose up -d`; `restart` keeps
+the old environment). `ENOM_PW` stays supported for a password-only account; when
+both are set the token wins.
+
+## OpenProvider troubleshooting
+
+```bash
+php bin/openprovider-probe.php            # login, one list page, then the adapter
+php bin/openprovider-probe.php --raw      # print both raw replies
+```
+
+The API answers `{code, data, desc}` and `GET /v1/domains` keeps the rows in
+`data.results` with the count in `data.total`. Reading `data` as the list is the
+mistake that produced an empty pool, so the probe prints `data.total`,
+`data.results` and the adapter count:
+
+| Symptom | Meaning |
+| --- | --- |
+| login `code` ≠ 0 or HTTP 401/403 | use an API user (Tools > API users), not the panel login |
+| `code 392` on the list | the API user cannot read this domain set (permissions) |
+| `data.total` > 0, `data.results` empty | the paging parameters or the envelope changed |
+| `desc` mentions maintenance | OpenProvider is unavailable; retry later |
+
+An empty `data.results` with `data.total` 0 is a valid empty account and is not
+reported as an error.
 
 ## Error handling
 

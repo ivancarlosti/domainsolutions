@@ -104,6 +104,9 @@ define('TRUSTED_PROXIES', (string) ds_env('TRUSTED_PROXIES', ''));
 define('LOG_RETENTION_DAYS', ds_env_int('LOG_RETENTION_DAYS', 30));
 
 define('ENOM_UID', (string) ds_env('ENOM_UID', ''));
+// ENOM_API_TOKEN is the preferred name: an API token replaces the password in
+// the `pw` parameter. ENOM_PW (a password) is still read as a fallback.
+define('ENOM_API_TOKEN', (string) ds_env('ENOM_API_TOKEN', ''));
 define('ENOM_PW', (string) ds_env('ENOM_PW', ''));
 define('ENOM_API_URL', ds_env('ENOM_API_URL', 'https://reseller.enom.com/interface.asp'));
 define('OPENSRS_USERNAME', (string) ds_env('OPENSRS_USERNAME', ''));

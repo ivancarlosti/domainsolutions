@@ -144,7 +144,7 @@ See [docs/ddns.md](docs/ddns.md) and [docs/api.md](docs/api.md).
 
 | Provider | List | Expiry | Auto-renew | Lock | Nameservers | Notes |
 | --- | --- | --- | --- | --- | --- | --- |
-| ENOM | Yes | Yes | - | - | - | fields depend on reseller response |
+| ENOM | Yes | Yes | Yes | - | - | token replaces the password; status derived from expiry |
 | OpenSRS | Yes | Yes | Yes | Yes | - | status is derived; list returns no nameservers |
 | OpenProvider | Yes | Yes | Yes | Yes | Yes | full capability set |
 | 101Domain | Yes | Yes | Yes | Derived | Yes | **beta** |
@@ -165,6 +165,9 @@ See [docs/registrars.md](docs/registrars.md).
 
 `bin/registrars-sync.php` accepts `--provider=openprovider`.
 `bin/domain-alerts.php` accepts `--dry-run` and `--test=you@example.com`.
+`bin/opensrs-probe.php`, `bin/enom-probe.php` and `bin/openprovider-probe.php`
+diagnose a provider that authenticates but lists no domains: each prints masked
+credentials, the provider reply and a verdict.
 
 The same actions are available in the Registrars, Alerts and Settings pages.
 

@@ -103,13 +103,26 @@ table. `RESTRICT_USERS` is the deprecated former name and is still read when
 
 | Variables | Provider |
 | --- | --- |
-| `ENOM_UID`, `ENOM_PW`, `ENOM_API_URL` | ENOM |
+| `ENOM_UID`, `ENOM_API_TOKEN`, `ENOM_PW`, `ENOM_API_URL` | ENOM |
 | `OPENSRS_USERNAME`, `OPENSRS_API_KEY`, `OPENSRS_API_URL` | OpenSRS |
 | `OPENPROVIDER_USERNAME`, `OPENPROVIDER_PASSWORD`, `OPENPROVIDER_API_URL` | OpenProvider |
 | `DOMAIN101_API_TOKEN`, `DOMAIN101_API_URL` | 101Domain (beta) |
 | `REGISTRAR_TIMEOUT` | HTTP timeout for provider calls |
 
 A provider is configured only when its credential pair/token is non-empty.
+
+ENOM authenticates with `uid` + `pw`, where an API token **replaces the
+password**: set `ENOM_API_TOKEN` (created at <https://cp.enom.com/apitokens/>)
+and keep `ENOM_UID` as the account login ID. `ENOM_PW` is a legacy fallback for
+password-only accounts and is ignored when `ENOM_API_TOKEN` is set. Both values
+are trimmed before the request.
+`php bin/enom-probe.php` checks `CheckLogin`, one `GetDomains` page and the
+adapter count; see [registrars.md](registrars.md#enom-troubleshooting).
+
+`OPENPROVIDER_USERNAME`/`OPENPROVIDER_PASSWORD` must belong to an **API user**
+(Tools > API users), not the panel login. `php bin/openprovider-probe.php` checks
+the login, `GET /v1/domains?limit=1&offset=0` and the adapter count; see
+[registrars.md](registrars.md#openprovider-troubleshooting).
 
 `OPENSRS_API_URL` defaults to the live RWI host
 `https://rr-n1-tor.opensrs.net:55443`; whitelist the server IP in the OpenSRS

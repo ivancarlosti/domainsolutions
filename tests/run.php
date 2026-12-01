@@ -3,14 +3,18 @@
 declare(strict_types=1);
 
 putenv('APP_SECRET=unit-test-secret-do-not-use-in-production');
-putenv('ENOM_UID=enom-test');
-putenv('ENOM_PW=enom-secret');
-// The trailing spaces are intentional: .env values often carry one, and the
-// adapter must trim credentials before signing (see the OpenSRS signature test).
+// The trailing spaces are intentional: .env values often carry one, and every
+// adapter must trim credentials before sending them (the OpenSRS signature test
+// signs the trimmed key).
+putenv('ENOM_UID=enom-test ');
+// ENOM authenticates with uid + pw; an API token replaces the password, so both
+// are set here to prove ENOM_API_TOKEN wins.
+putenv('ENOM_API_TOKEN=enom-api-token ');
+putenv('ENOM_PW=enom-secret ');
 putenv('OPENSRS_USERNAME=opensrs-test ');
 putenv('OPENSRS_API_KEY=opensrs-secret ');
-putenv('OPENPROVIDER_USERNAME=openprovider-test');
-putenv('OPENPROVIDER_PASSWORD=openprovider-secret');
+putenv('OPENPROVIDER_USERNAME=openprovider-test ');
+putenv('OPENPROVIDER_PASSWORD=openprovider-secret ');
 putenv('DOMAIN101_API_TOKEN=101-test-token');
 
 require dirname(__DIR__) . '/vendor/autoload.php';
@@ -150,17 +154,83 @@ test('locale negotiation and RTL direction', function (): void {
     checkTrue($translator->t('nav.dashboard') !== 'nav.dashboard');
 });
 
-test('ENOM XML adapter', function (): void {
+test('ENOM adapter uses the API token and the documented GetDomains shape', function (): void {
     $http = new FakeHttpClient([new HttpResponse(200, [], fixture('enom_getdomains.xml'))]);
     $registrar = new EnomRegistrar($http);
     checkTrue($registrar->configured());
+    checkSame(true, $registrar->capabilities()->autoRenew, 'GetDomains returns auto-renew');
+
     $domains = $registrar->fetchDomains();
-    checkSame(3, count($domains));
+    checkSame(2, count($domains));
     checkSame('alpha.example', $domains[0]->domain);
+    checkSame('340691704', $domains[0]->providerDomainId);
     checkSame(DomainStatus::Active, $domains[0]->status);
+    checkSame(false, $domains[0]->autoRenew);
+    checkSame('2027-02-01', $domains[0]->expiresAt?->format('Y-m-d'));
+    checkSame('beta.example', $domains[1]->domain);
     checkSame(DomainStatus::Expired, $domains[1]->status);
-    checkSame('gamma.example', $domains[2]->domain);
-    checkSame('2027-09-10', $domains[2]->expiresAt?->format('Y-m-d'));
+    checkSame(true, $domains[1]->autoRenew);
+    checkSame(null, $domains[0]->locked, 'GetDomains returns no lock field');
+    checkSame([], $domains[0]->nameservers, 'GetDomains returns no nameserver list');
+
+    checkSame(1, count($http->requests));
+    [$method, $url, $options] = $http->requests[0];
+    checkSame('POST', $method);
+    checkSame(ENOM_API_URL, $url);
+    checkSame('GetDomains', $options['form']['command']);
+    checkSame('enom-test', $options['form']['uid']);
+    checkSame('enom-api-token', $options['form']['pw'], 'ENOM_API_TOKEN must win over ENOM_PW');
+    checkSame('100', $options['form']['Display'], 'the server default is 25, so Display must be explicit');
+    checkSame('1', $options['form']['Start'], 'pagination is 1-based');
+    checkSame('IOwn', $options['form']['Tab']);
+});
+
+test('ENOM GetDomains pagination follows NextRecords', function (): void {
+    $page = static function (string $next, string $total, array $domains): string {
+        $list = '';
+        foreach ($domains as [$id, $sld]) {
+            $list .= '<domain><DomainNameID>' . $id . '</DomainNameID><sld>' . $sld . '</sld><tld>example</tld>'
+                . '<expiration-date>2027-02-01</expiration-date><auto-renew>Yes</auto-renew></domain>';
+        }
+
+        return '<interface-response><ErrCount>0</ErrCount><GetDomains><domain-list type="Registered">'
+            . $list . '</domain-list><NextRecords>' . $next . '</NextRecords><TotalDomainCount>' . $total
+            . '</TotalDomainCount></GetDomains></interface-response>';
+    };
+
+    $http = new FakeHttpClient([
+        new HttpResponse(200, [], $page('3', '3', [[1, 'one'], [2, 'two']])),
+        new HttpResponse(200, [], $page('', '3', [[3, 'three']])),
+    ]);
+    $domains = (new EnomRegistrar($http))->fetchDomains();
+    checkSame(['one.example', 'two.example', 'three.example'], array_map(
+        static fn ($domain): string => $domain->domain,
+        $domains
+    ));
+    checkSame(2, count($http->requests));
+    checkSame('3', $http->requests[1][2]['form']['Start'], 'the second page starts after the two returned domains');
+});
+
+test('ENOM errors are actionable and an empty account is not an error', function (): void {
+    $failed = new FakeHttpClient([
+        new HttpResponse(200, [], '<interface-response><ErrCount>1</ErrCount><Err1>Invalid login</Err1></interface-response>'),
+    ]);
+    $message = '';
+    try {
+        (new EnomRegistrar($failed))->fetchDomains();
+    } catch (\DomainSolutions\Registrar\RegistrarException $e) {
+        $message = $e->getMessage();
+    }
+    checkTrue(str_contains($message, 'ENOM: Invalid login'), 'the provider message must be preserved');
+    checkTrue(str_contains($message, 'ENOM_API_TOKEN'), 'the hint must name the credential variable');
+    checkTrue(str_contains($message, 'apitokens'), 'the hint must point at the token page');
+
+    $empty = new FakeHttpClient([
+        new HttpResponse(200, [], '<interface-response><ErrCount>0</ErrCount><GetDomains>'
+            . '<domain-list type="Registered"/><TotalDomainCount>0</TotalDomainCount>'
+            . '</GetDomains></interface-response>'),
+    ]);
+    checkSame([], (new EnomRegistrar($empty))->fetchDomains(), 'an empty portfolio is a valid response');
 });
 
 test('OpenSRS XML adapter', function (): void {
@@ -375,20 +445,94 @@ test('OpenSRS pagination and API error surfacing', function (): void {
     }
 });
 
-test('OpenProvider JSON adapter', function (): void {
+test('OpenProvider adapter reads the data.results envelope', function (): void {
     $http = new FakeHttpClient([
-        new HttpResponse(200, [], json_encode(['data' => ['token' => 'token-123']]) ?: ''),
+        new HttpResponse(200, [], json_encode(['code' => 0, 'data' => ['token' => 'token-123']]) ?: ''),
         new HttpResponse(200, [], fixture('openprovider_domains.json')),
     ]);
     $registrar = new OpenProviderRegistrar($http);
     checkTrue($registrar->configured());
+
     $domains = $registrar->fetchDomains();
-    checkSame(1, count($domains));
+    checkSame(2, count($domains), 'data.results is the list, not data itself');
     checkSame('delta.example', $domains[0]->domain);
+    checkSame('301', $domains[0]->providerDomainId);
+    checkSame(DomainStatus::Active, $domains[0]->status);
     checkSame(true, $domains[0]->autoRenew);
     checkSame(false, $domains[0]->locked);
     checkSame('2027-03-01', $domains[0]->expiresAt?->format('Y-m-d'));
+    checkSame(['ns1.example', 'ns2.example'], $domains[0]->nameservers);
+    checkSame('2027-02-01', $domains[0]->renewalAt?->format('Y-m-d'));
+
+    checkSame('epsilon.example', $domains[1]->domain);
+    checkSame(DomainStatus::Expired, $domains[1]->status);
+    checkSame(false, $domains[1]->autoRenew);
+    checkSame(true, $domains[1]->locked, 'clientTransferProhibited is a lock');
+    checkSame(['clientTransferProhibited'], $domains[1]->registryStatuses);
+
     checkSame(2, count($http->requests));
+    checkSame('openprovider-test', $http->requests[0][2]['json']['username']);
+    checkSame('openprovider-secret', $http->requests[0][2]['json']['password']);
+    checkSame('Authorization: Bearer token-123', $http->requests[1][2]['headers'][0]);
+    checkTrue(str_contains($http->requests[1][1], 'limit=100'), 'the list asks for 100 domains per page');
+    checkTrue(str_contains($http->requests[1][1], 'offset=0'), 'the first page starts at offset 0');
+});
+
+test('OpenProvider pagination follows data.total', function (): void {
+    $item = static fn (int $id): array => [
+        'id' => $id,
+        'domain' => ['name' => 'bulk' . $id, 'extension' => 'example'],
+        'status' => 'ACT',
+        'registry_expiration_date' => '2027-03-01',
+        'autorenew' => true,
+    ];
+    $http = new FakeHttpClient([
+        new HttpResponse(200, [], json_encode(['code' => 0, 'data' => ['token' => 'token-123']]) ?: ''),
+        new HttpResponse(200, [], json_encode([
+            'code' => 0,
+            'data' => ['total' => 101, 'results' => array_map($item, range(1, 100))],
+            'desc' => '',
+        ]) ?: ''),
+        new HttpResponse(200, [], json_encode([
+            'code' => 0,
+            'data' => ['total' => 101, 'results' => [$item(101)]],
+            'desc' => '',
+        ]) ?: ''),
+    ]);
+
+    $domains = (new OpenProviderRegistrar($http))->fetchDomains();
+    checkSame(101, count($domains));
+    checkSame('bulk1.example', $domains[0]->domain);
+    checkSame('bulk101.example', $domains[100]->domain);
+    checkSame(3, count($http->requests), 'one login and two pages');
+    checkTrue(str_contains($http->requests[2][1], 'offset=100'), 'the second page starts at offset 100');
+});
+
+test('OpenProvider errors are not reported as empty lists', function (): void {
+    $login = new HttpResponse(200, [], '{"code":0,"data":{"token":"token-123"},"desc":""}');
+    $cases = [
+        ['code 392', new HttpResponse(200, [], '{"code":392,"desc":"Permission denied","data":{}}'), ['code 392', 'Permission denied']],
+        ['HTTP 403', new HttpResponse(403, [], '{"code":403,"desc":"IP not allowed"}'), ['HTTP 403', 'IP not allowed']],
+        ['maintenance', new HttpResponse(200, [], '{"code":0,"desc":"Service is under maintenance","data":{}}'), ['maintenance']],
+    ];
+    foreach ($cases as [$label, $failure, $expected]) {
+        $http = new FakeHttpClient([$login, $failure]);
+        $message = '';
+        try {
+            (new OpenProviderRegistrar($http))->fetchDomains();
+        } catch (\DomainSolutions\Registrar\RegistrarException $e) {
+            $message = $e->getMessage();
+        }
+        foreach ($expected as $needle) {
+            checkTrue(str_contains($message, $needle), $label . ': message must contain ' . $needle);
+        }
+    }
+
+    $empty = new FakeHttpClient([
+        $login,
+        new HttpResponse(200, [], '{"code":0,"data":{"total":0,"results":[]},"desc":""}'),
+    ]);
+    checkSame([], (new OpenProviderRegistrar($empty))->fetchDomains(), 'an empty account is a valid response');
 });
 
 test('101Domain JSON adapter and derived lock state', function (): void {
