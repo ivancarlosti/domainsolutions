@@ -1,3 +1,10 @@
+# [8.8.0](https://github.com/ivancarlosti/domainsolutions/compare/v8.7.0...v8.8.0) (2026-12-01)
+
+
+### Features
+
+* **registrar:** add AWS Route 53 Domains registrar provider ([1041fad](https://github.com/ivancarlosti/domainsolutions/commit/1041fadf9a4af74586e0562b12fa1b96cd4f4c60))
+
 # [8.7.0](https://github.com/ivancarlosti/domainsolutions/compare/v8.6.0...v8.7.0) (2026-12-01)
 
 
