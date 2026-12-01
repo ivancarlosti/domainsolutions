@@ -104,7 +104,7 @@ command:
 | 400 | `Access denied: invalid IP address` | The printed `egress IP` is not covered by Account Settings > IP Access Rules (live host only) |
 | 401 | `Authentication Failed` | The reseller exists but the signature did not verify: the API key does not belong to that username (wrong environment, regenerated key, or a key from another profile) |
 | 410 | Reseller authentication error | API key or username rejected |
-| 415 | `Authentication Error.` | Official meaning: "Registrant (end-user) authentication error. Invalid Password supplied." - the credential resolved to an **end-user/registrant** instead of a reseller, so `OPENSRS_USERNAME` is an email, a sub-user or a domain-customer login, not the reseller login that owns the key |
+| 415 | `Authentication Error.` | Official meaning: "Registrant (end-user) authentication error. Invalid Password supplied." - the credential resolved to an **end-user/registrant** instead of a reseller, so `OPENSRS_USERNAME` is an email, a sub-user or a domain-customer login, not the reseller login that owns the key. A `LOOKUP` with the same credential still succeeds - see [LOOKUP succeeds but type=list returns 415](#lookup-succeeds-but-typelist-returns-415) |
 | 460 | `Missing X-Username: header` / `Missing X-Signature: header` | The request left without credentials (empty env values, or a proxy stripped the headers) |
 | 465 | Invalid data | Malformed request attribute |
 
@@ -204,13 +204,17 @@ Checklist, in order:
    (outbound TCP 55443 blocked, DNS, proxy), not an authentication problem.
    `docker exec domainsolutions php -r 'var_dump((bool) fsockopen("rr-n1-tor.opensrs.net", 55443, $e, $s, 5));'`
    must print `true`.
-2. `--lookup` - an `is_success=1` reply (or 210/211) proves username, signature,
-   TLS and the IP allow-list are correct, so only the `type=list` payload can be
-   at fault.
-3. Credentials: the API key comes from Reseller Control Panel > Account Settings >
-   API tab, of the **same profile** as the username. Test and live are separate
-   environments with different keys, so a key that fails on both usually belongs
-   to a different profile/sub-user.
+2. `--lookup` - an `is_success=1` reply (or 210/211) proves the username, the
+   signature and TLS are correct (a rejected source IP answers `400 Access denied:
+   invalid IP address` or `555` instead). It does **not** prove the credential is
+   a *reseller* one: `LOOKUP` answers for end-user logins too, so a successful
+   `LOOKUP` followed by `415` on the default payload means the credential is an
+   end-user (registrant) one - see
+   [LOOKUP succeeds but type=list returns 415](#lookup-succeeds-but-typelist-returns-415).
+3. Credentials: the API key comes from Reseller Control Panel > Account Settings
+   > gear icon > API settings tab, of the **same profile** as the username. Test
+   and live are separate environments with different keys, so a key that fails on
+   both usually belongs to a different profile/sub-user.
 4. Look at the `WARNING` lines - an email-style username, trailing spaces, CRLF
    from a Windows-edited `.env`, or surrounding quotes all break authentication.
    The adapter trims credentials before signing, but the value must still be
@@ -226,6 +230,52 @@ Checklist, in order:
    client that works (see [Signature](#signature)). Match its action **and** its
    layout first (`--lookup=<domain> --pretty`), because a hash from a different
    body can never agree, even when both are correct.
+
+### LOOKUP succeeds but `type=list` returns 415
+
+This is the most misleading OpenSRS symptom: the probe's own advice ("a
+successful `LOOKUP` proves the credentials") suggests the `type=list` payload is
+at fault, while the payload is fine. Both calls go through the same signature
+check, so the key really does belong to `X-Username`; what differs is the
+**scope** of that credential:
+
+| Request | Reseller login | End-user (registrant) login |
+| --- | --- | --- |
+| `LOOKUP` | accepted | accepted - domain availability is a public-facing call |
+| `GET DOMAIN type=list` | accepted | `415 Authentication Error.` |
+
+Measured on both hosts (2026-12-01), on the credential that produced the pair: a
+wrong digest answers `401 Authentication Failed` and a missing header `460` for
+`LOOKUP` as well, and an unknown username answers `400`. So `is_success=1` on
+`LOOKUP` proves the username and the key belong together - it cannot prove the
+pair is a **reseller** pair, which is what `type=list` requires. The `415` reply
+also carries the end-user marker `<item key="mwi_reset_password_allowed">`, and
+the official table defines `415` as "Registrant (end-user) authentication error.
+Invalid Password supplied."
+
+Fix - copy the *reseller* credential, not the customer one:
+
+1. Sign in to the Reseller Control Panel ([manage.opensrs.com](https://manage.opensrs.com)
+   live, [manage.test.opensrs.com](https://manage.test.opensrs.com) Horizon) as
+   the reseller - not as a domain customer, a sub-user or with the account
+   e-mail. The login shown next to the profile icon is `OPENSRS_USERNAME`.
+2. **Account Settings > gear icon > API settings tab**: that key is
+   `OPENSRS_API_KEY`. A panel without that tab (the domain-owner "Manage Web
+   Interface") cannot issue a reseller key; if that is all you have, the domains
+   belong to a reseller profile whose credentials you need, and `type=list` stays
+   out of reach.
+3. **Account Settings > IP Access Rules > edit**: add the `egress IP` printed by
+   `--check-ip`. Changes take up to 15 minutes.
+4. Recreate the container so the new environment is read (`docker compose up -d`,
+   not `restart`), then repeat `--lookup --check-ip` and the default payload. The
+   second run must print `is_success 1` and `domains: N`; afterwards
+   `php bin/registrars-sync.php --provider=opensrs` reports
+   `opensrs ok: N domains`.
+
+Re-copying the same key does not help: a mangled key fails `LOOKUP` too (`401`),
+so a credential that authenticates yet is refused for `type=list` is read as an
+end-user credential, not as a reseller key with a typo. `410` (rather than `415`)
+is the reseller-side variant of the same rejection.
 
 ### Registering from n8n (`SW_REGISTER`)
 
