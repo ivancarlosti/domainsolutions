@@ -58,6 +58,8 @@ AWS' published sample key), never production data.
 | Alerts | SMTP-configurable domain expiry and silent-client notifications |
 | Users | Accounts allowed to sign in (SSO registry; environment credentials in `account` mode) |
 | Settings | Defaults, alert rules, SMTP, runtime health |
+| Toolbox | `dig`, `nslookup`, `delv`, `rdap`, `whois` and `nc` checks in pure PHP |
+| API access | Named `/api/v1` keys with IP allow-lists, rotation and a request log |
 | Logs | DDNS audit trail with pagination |
 
 The interface is available in English, Brazilian Portuguese, Spanish, French,
@@ -122,6 +124,10 @@ and set `APP_URL` to the public HTTPS URL.
 * Responses include CSP, HSTS (over HTTPS), `nosniff`, frame denial and a strict
   referrer policy.
 * Unknown DDNS hostnames and bad credentials return the same response.
+* API keys are stored as SHA-256 hashes with an 11-character prefix; the plaintext
+  is shown once and rotation invalidates the old secret.
+* The toolbox refuses loopback, link-local and cloud metadata addresses, and every
+  network operation has a timeout and a byte cap.
 
 See [docs/security.md](docs/security.md) for deployment hardening.
 
@@ -164,6 +170,25 @@ already stored on the **AWS credentials** page, or provide dedicated
 See [docs/registrars.md](docs/registrars.md#where-to-get-each-credential) for
 credential setup, validated IAM policies and troubleshooting.
 
+## Toolbox and REST API
+
+The **Toolbox** page runs `dig`, `nslookup`, `delv`, `rdap`, `whois` and `nc`
+equivalents in pure PHP — the image ships no shell binaries. Targets are
+validated before any socket opens and loopback, link-local and cloud metadata
+addresses are refused. DNSSEC is validated by a DNS-over-HTTPS resolver that
+reports the `AD` flag. See [docs/toolbox.md](docs/toolbox.md).
+
+**API access** issues named `/api/v1` keys, each with an optional IPv4/IPv6
+allow-list and a per-key rate limit. The API is off until an administrator
+enables it, and every call is written to a prunable request log.
+
+```bash
+curl -sS https://ddns.example.com/api/v1/domains \
+  -H "Authorization: Bearer $DS_API_KEY"
+```
+
+See [docs/api.md](docs/api.md) for the endpoints, error codes and tool examples.
+
 ## Scheduled jobs
 
 ```cron
@@ -201,6 +226,7 @@ See [docs/testing.md](docs/testing.md) for details.
 * [DDNS](docs/ddns.md)
 * [Registrars](docs/registrars.md)
 * [Alerts](docs/alerts.md)
+* [Toolbox](docs/toolbox.md)
 * [Security](docs/security.md)
 * [HTTP API](docs/api.md)
 * [Migrations](docs/migrations.md)

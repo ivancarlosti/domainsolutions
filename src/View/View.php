@@ -63,10 +63,12 @@ final class View
             'ddns' => ['manage_ddns.php', 'nav.ddns'],
             'aws' => ['manage_aws.php', 'nav.aws'],
             'registrars' => ['registrars.php', 'nav.registrars'],
+            'tools' => ['tools.php', 'nav.tools'],
             'alerts' => ['alerts.php', 'nav.alerts'],
             'users' => ['manage_users.php', 'nav.users'],
             'logs' => ['view_logs.php', 'nav.logs'],
             'settings' => ['settings.php', 'nav.settings'],
+            'api' => ['manage_api.php', 'nav.api'],
         ];
         ?>
         <header class="topbar">

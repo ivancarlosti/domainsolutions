@@ -45,6 +45,10 @@ RUN printf '%s\n' \
   '' \
   '        index  index.php index.html;' \
   '' \
+  '        location /api/ {' \
+  '            try_files $uri /api.php?$query_string;' \
+  '        }' \
+  '' \
   '        location / {' \
   '            try_files $uri $uri/ /index.php?$query_string;' \
   '        }' \

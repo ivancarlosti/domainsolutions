@@ -25,6 +25,11 @@ composer test
 * ENOM, OpenSRS, OpenProvider, 101Domain and AWS Route 53 Domains adapters
   (the AWS test uses the SDK `MockHandler`, the others use fixtures)
 * the authentication configuration matrix and the reCAPTCHA verifier
+* toolbox targets (domain/IP/AS normalization and the forbidden-address rules),
+  unknown/invalid tool requests, the RDAP summary flattener and the HTTPS-only
+  redirect policy
+* API key secret shape (`ds_` + 48 hex, hashed) and `IpMatcher` list validation
+  (addresses, CIDR ranges and comments)
 * the existing SSO helper suite
 
 Fixtures live in `tests/fixtures/`. The tests use a fake HTTP client, so they do
@@ -68,12 +73,35 @@ It covers:
 * registrar upsert/soft-delete
 * alert engine deduplication, delivery, no-repeat and resolve
 * settings secret round-trip
+* API key storage (SHA-256 hash + prefix, never the secret), rotation, rename,
+  enable/disable, last-used tracking and the IP allow-list matcher
+* the API request log feeding the rate limiter, the summary counters and the
+  retention pruning
 
 The integration database is disposable; destroy it with:
 
 ```bash
 docker compose -f docker/docker-compose.test.yml down -v
 ```
+
+## Page smoke checks
+
+```bash
+for page in tools.php manage_api.php dashboard.php; do
+  docker compose -f docker/docker-compose.test.yml run --rm --entrypoint php \
+    app tests/pages_smoke.php "$page"
+done
+docker compose -f docker/docker-compose.test.yml run --rm --entrypoint php \
+  app tests/pages_smoke.php tools.php post
+docker compose -f docker/docker-compose.test.yml run --rm --entrypoint php \
+  app tests/pages_smoke.php manage_api.php post
+```
+
+`tests/pages_smoke.php` renders a page with `AUTH_METHOD=none`, fails when the
+markup is incomplete or a PHP warning leaks into the output, rejects a tool run
+with an invalid target (no network call) and creates a key through the API page
+form, then removes it. It needs the integration database, so run it in the same
+container as the integration suite.
 
 ## CI expectations
 

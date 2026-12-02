@@ -9,13 +9,20 @@ use DomainSolutions\Alert\AlertRepository;
 use DomainSolutions\Alert\EmailRenderer;
 use DomainSolutions\Alert\MailerFactory;
 use DomainSolutions\Alert\MailerInterface;
+use DomainSolutions\Api\ApiAuth;
+use DomainSolutions\Api\ApiKeyRepository;
+use DomainSolutions\Api\ApiRateLimiter;
+use DomainSolutions\Api\ApiRouter;
 use DomainSolutions\Ddns\DdnsRepository;
 use DomainSolutions\Ddns\DdnsService;
 use DomainSolutions\Dns\AwsCredentialsRepository;
+use DomainSolutions\Http\CurlHttpClient;
+use DomainSolutions\Http\HttpClientInterface;
 use DomainSolutions\Registrar\RegistrarPool;
 use DomainSolutions\Registrar\RegistrarRepository;
 use DomainSolutions\Registrar\RegistrarSyncService;
 use DomainSolutions\Security\RateLimiter;
+use DomainSolutions\Tools\Toolbox;
 
 final class ServiceFactory
 {
@@ -26,6 +33,12 @@ final class ServiceFactory
     private ?RegistrarRepository $registrars = null;
     private ?RegistrarSyncService $registrarSync = null;
     private ?AlertEngine $alerts = null;
+    private ?HttpClientInterface $http = null;
+    private ?Toolbox $toolbox = null;
+    private ?ApiKeyRepository $apiKeys = null;
+    private ?ApiRateLimiter $apiLimiter = null;
+    private ?ApiAuth $apiAuth = null;
+    private ?ApiRouter $apiRouter = null;
 
     public function __construct(private App $app)
     {
@@ -68,6 +81,46 @@ final class ServiceFactory
     public function alertRepository(): AlertRepository
     {
         return new AlertRepository($this->app->db, $this->app->clock);
+    }
+
+    public function httpClient(): HttpClientInterface
+    {
+        return $this->http ??= new CurlHttpClient();
+    }
+
+    public function toolbox(): Toolbox
+    {
+        return $this->toolbox ??= Toolbox::default($this->httpClient());
+    }
+
+    public function apiKeys(): ApiKeyRepository
+    {
+        return $this->apiKeys ??= new ApiKeyRepository($this->app->db, $this->app->clock);
+    }
+
+    public function apiRateLimiter(): ApiRateLimiter
+    {
+        return $this->apiLimiter ??= new ApiRateLimiter($this->app->db, $this->app->clock);
+    }
+
+    public function apiAuth(): ApiAuth
+    {
+        return $this->apiAuth ??= new ApiAuth($this->apiKeys(), $this->apiRateLimiter(), $this->app->settings);
+    }
+
+    public function apiRouter(): ApiRouter
+    {
+        return $this->apiRouter ??= new ApiRouter(
+            $this->apiAuth(),
+            $this->apiRateLimiter(),
+            $this->apiKeys(),
+            $this->registrars(),
+            $this->ddnsRepository(),
+            $this->alertRepository(),
+            $this->toolbox(),
+            $this->app->settings,
+            APP_VERSION
+        );
     }
 
     public function mailer(): MailerInterface

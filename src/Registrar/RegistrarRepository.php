@@ -135,6 +135,17 @@ final class RegistrarRepository
     }
 
     /**
+     * @return array<string, mixed>|null
+     */
+    public function findByDomain(string $domain): ?array
+    {
+        return $this->db->fetchOne(
+            'SELECT * FROM registrar_domains WHERE domain = ? AND is_present = 1',
+            [strtolower($domain)]
+        );
+    }
+
+    /**
      * @return array{total: int, expiring: int, expired: int, providers: int}
      */
     public function counts(int $expiringDays = 30): array

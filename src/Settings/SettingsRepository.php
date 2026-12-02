@@ -38,6 +38,9 @@ final class SettingsRepository
             'smtp_password' => '',
             'smtp_from_email' => '',
             'smtp_from_name' => 'Domain Solutions',
+            'api_enabled' => '0',
+            'api_rate_limit_per_minute' => '120',
+            'api_log_retention_days' => '30',
         ];
     }
 

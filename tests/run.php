@@ -25,12 +25,14 @@ use Aws\Exception\AwsException;
 use Aws\MockHandler;
 use Aws\Result;
 use Aws\Route53Domains\Route53DomainsClient;
+use DomainSolutions\Api\ApiKeyRepository;
 use DomainSolutions\Auth\Recaptcha;
 use DomainSolutions\Ddns\ApprovedFqdn;
 use DomainSolutions\Http\CurlHttpClient;
 use DomainSolutions\Http\HttpClientInterface;
 use DomainSolutions\Http\HttpResponse;
 use DomainSolutions\I18n\Translator;
+use DomainSolutions\Net\IpMatcher;
 use DomainSolutions\Registrar\AwsRoute53DomainsRegistrar;
 use DomainSolutions\Registrar\Domain101Registrar;
 use DomainSolutions\Registrar\DomainStatus;
@@ -39,6 +41,11 @@ use DomainSolutions\Registrar\OpenProviderRegistrar;
 use DomainSolutions\Registrar\OpenSrsEnvelope;
 use DomainSolutions\Registrar\OpenSrsRegistrar;
 use DomainSolutions\Security\Crypto;
+use DomainSolutions\Tools\RdapClient;
+use DomainSolutions\Tools\Toolbox;
+use DomainSolutions\Tools\ToolException;
+use DomainSolutions\Tools\ToolResult;
+use DomainSolutions\Tools\ToolTarget;
 
 final class FakeHttpClient implements HttpClientInterface
 {
@@ -820,6 +827,172 @@ test('--expect makes a signature comparison fail loudly', function () use ($runP
     [$code, $out] = $runProbe('--sign-only --expect=not-a-signature');
     checkSame(2, $code, 'a malformed --expect value must exit 2');
     checkTrue(str_contains($out, '32 hex characters'), 'the malformed value must be explained');
+});
+
+test('toolbox targets are normalized before any network call', function (): void {
+    checkSame('example.com', ToolTarget::domain(' Example.COM. '));
+    checkSame('domain:example.com', ToolTarget::rdapTarget('example.com.'));
+    checkSame('ip:203.0.113.10', ToolTarget::rdapTarget('203.0.113.10'));
+    checkSame('autnum:64500', ToolTarget::rdapTarget('AS64500'));
+    checkSame('203.0.113.10', ToolTarget::host('203.0.113.10'));
+    checkSame('fe80::1', ToolTarget::ip('fe80::1%eth0'));
+    checkSame(443, ToolTarget::port('443'));
+    checkSame(1, ToolTarget::port(1));
+    checkSame(65535, ToolTarget::port(65535));
+    checkSame('10.2.0.192.in-addr.arpa', ToolTarget::reverseName('192.0.2.10'));
+    checkSame(
+        '1.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.8.b.d.0.1.0.0.2.ip6.arpa',
+        ToolTarget::reverseName('2001:db8::1')
+    );
+
+    // The toolbox must never become an SSRF pivot: loopback, link-local and the
+    // unspecified address are refused, while RFC1918 hosts stay reachable.
+    checkTrue(ToolTarget::isForbiddenAddress('127.0.0.1'));
+    checkTrue(ToolTarget::isForbiddenAddress('127.10.0.5'));
+    checkTrue(ToolTarget::isForbiddenAddress('169.254.169.254'));
+    checkTrue(ToolTarget::isForbiddenAddress('::1'));
+    checkTrue(ToolTarget::isForbiddenAddress('fe80::1'));
+    checkSame(false, ToolTarget::isForbiddenAddress('192.168.1.10'));
+    checkSame(false, ToolTarget::isForbiddenAddress('203.0.113.10'));
+
+    foreach ([
+        static fn () => ToolTarget::domain('not a domain'),
+        static fn () => ToolTarget::domain('bad_host.example'),
+        static fn () => ToolTarget::ip('999.0.0.1'),
+        static fn () => ToolTarget::rdapTarget('   '),
+        static fn () => ToolTarget::port(0),
+        static fn () => ToolTarget::port(70000),
+    ] as $index => $callback) {
+        try {
+            $callback();
+            throw new RuntimeException('case ' . $index . ' should have been rejected');
+        } catch (ToolException $e) {
+            checkTrue(in_array($e->errorCode, ['invalid_target', 'invalid_request'], true), 'unexpected code ' . $e->errorCode);
+        }
+    }
+});
+
+test('toolbox reports unknown tools and turns target errors into results', function (): void {
+    $toolbox = Toolbox::default(new FakeHttpClient([]));
+    checkSame(['dig', 'nslookup', 'delv', 'rdap', 'whois', 'nc'], $toolbox->ids());
+    checkSame(6, count($toolbox->descriptors()));
+
+    try {
+        $toolbox->get('traceroute');
+        throw new RuntimeException('expected ToolException');
+    } catch (ToolException $e) {
+        checkSame('unsupported_tool', $e->errorCode);
+    }
+
+    $result = $toolbox->run('dig', ['target' => 'not a domain', 'type' => 'A']);
+    checkSame(false, $result->ok());
+    checkSame('invalid_target', $result->error['code'] ?? null);
+    checkSame([], $result->records);
+
+    $result = $toolbox->run('dig', ['target' => 'example.com', 'type' => 'BOGUS']);
+    checkSame('invalid_request', $result->error['code'] ?? null);
+
+    $result = $toolbox->run('nc', ['host' => 'example.com', 'port' => 0]);
+    checkSame('invalid_request', $result->error['code'] ?? null);
+
+    $failure = ToolResult::failure('whois', 'example.com', 'upstream_error', 'WHOIS timed out.', 42);
+    checkSame(false, $failure->ok());
+    checkSame(42, $failure->toArray()['duration_ms']);
+    checkSame('upstream_error', $failure->toArray()['error']['code'] ?? null);
+});
+
+test('RDAP summary flattens registrar, nameservers and DNSSEC', function (): void {
+    $summary = RdapClient::summarize([
+        'objectClassName' => 'domain',
+        'ldhName' => 'example.com',
+        'status' => ['active', 'client transfer prohibited'],
+        'secureDNS' => ['delegationSigned' => true, 'dsData' => [['keyTag' => 1], ['keyTag' => 2]]],
+        'nameservers' => [['ldhName' => 'NS1.Example.COM.'], ['unicodeName' => 'ns2.example.com'], ['ldhName' => '']],
+        'events' => [
+            ['eventAction' => 'registration', 'eventDate' => '1995-08-14T04:00:00Z'],
+            ['eventAction' => 'expiration', 'eventDate' => '2027-08-13T04:00:00Z'],
+            ['eventAction' => 'ignored'],
+        ],
+        'entities' => [
+            ['roles' => ['registrant'], 'vcardArray' => ['vcard', [['fn', [], 'text', 'Registrant Person']]]],
+            [
+                'handle' => '376',
+                'roles' => ['registrar'],
+                'vcardArray' => ['vcard', [
+                    ['fn', [], 'text', 'RESERVED-Internet Assigned Numbers Authority'],
+                    ['org', [], 'text', 'IANA'],
+                    ['email', [], 'text', 'abuse@example.com'],
+                ]],
+            ],
+        ],
+        'notices' => [['title' => 'Terms of Use'], ['title' => '']],
+    ]);
+
+    checkSame('domain', $summary['object_class']);
+    checkSame(['active', 'client transfer prohibited'], $summary['status']);
+    checkSame(['ns1.example.com', 'ns2.example.com'], $summary['nameservers']);
+    checkSame(true, $summary['dnssec']['signed']);
+    checkSame(2, $summary['dnssec']['ds_count']);
+    checkSame('2027-08-13T04:00:00Z', $summary['events']['expiration']);
+    checkSame(false, isset($summary['events']['ignored']));
+    checkSame('RESERVED-Internet Assigned Numbers Authority', $summary['registrar']['name']);
+    checkSame('IANA', $summary['registrar']['organization']);
+    checkSame(['abuse@example.com'], $summary['registrar']['emails']);
+    checkSame('376', $summary['registrar']['handle']);
+    checkSame(['Terms of Use'], $summary['notices']);
+    checkSame(2, count($summary['entities']));
+});
+
+test('RDAP follows only HTTPS redirects and blocks private hops', function (): void {
+    $http = new FakeHttpClient([new HttpResponse(302, ['location' => 'http://rdap.example.com/domain/example.com'], '')]);
+    try {
+        (new RdapClient($http))->lookup('domain:example.com');
+        throw new RuntimeException('a plain HTTP redirect must be refused');
+    } catch (ToolException $e) {
+        checkSame('upstream_error', $e->errorCode);
+        checkTrue(str_contains($e->getMessage(), 'HTTPS'));
+    }
+
+    $http = new FakeHttpClient([new HttpResponse(301, ['location' => 'https://127.0.0.1/domain/example.com'], '')]);
+    try {
+        (new RdapClient($http))->lookup('domain:example.com');
+        throw new RuntimeException('a loopback redirect must be refused');
+    } catch (ToolException $e) {
+        checkTrue(str_contains($e->getMessage(), 'blocked'));
+    }
+
+    $http = new FakeHttpClient([
+        new HttpResponse(302, ['location' => '/domain/example.com'], ''),
+        new HttpResponse(200, [], (string) json_encode(['objectClassName' => 'domain', 'ldhName' => 'example.com'])),
+    ]);
+    $lookup = (new RdapClient($http))->lookup('domain:example.com');
+    checkSame('https://rdap.org/domain/example.com', $lookup['url']);
+    checkSame('example.com', $lookup['data']['ldhName'] ?? null);
+    checkSame(2, count($http->requests));
+});
+
+test('API key secrets are random, prefixed and stored as SHA-256', function (): void {
+    $secret = ApiKeyRepository::generate();
+    checkTrue(preg_match('/^ds_[a-f0-9]{48}$/', $secret) === 1, 'unexpected secret shape: ' . $secret);
+    checkSame('ds_', ApiKeyRepository::PREFIX);
+    checkSame(substr($secret, 0, 11), ApiKeyRepository::prefixOf($secret));
+    checkSame(11, strlen(ApiKeyRepository::prefixOf($secret)));
+    checkSame(hash('sha256', $secret), ApiKeyRepository::hash($secret));
+    checkSame(64, strlen(ApiKeyRepository::hash($secret)));
+    checkTrue(ApiKeyRepository::generate() !== ApiKeyRepository::generate(), 'secrets must not repeat');
+
+    // Only the hash is stored, so the plaintext secret never leaves memory.
+    checkSame(false, str_contains(ApiKeyRepository::hash($secret), $secret));
+});
+
+test('IP allow-lists accept addresses, CIDR ranges and comments', function (): void {
+    checkTrue(IpMatcher::isValidList(''));
+    checkTrue(IpMatcher::isValidList("203.0.113.10\n198.51.100.0/24 # office\n2001:db8::/48"));
+    checkSame(false, IpMatcher::isValidList('203.0.113.10/33'));
+    checkSame(false, IpMatcher::isValidList('not-an-ip'));
+    checkSame(['203.0.113.10', '198.51.100.0/24'], IpMatcher::split("203.0.113.10\n\n198.51.100.0/24"));
+    checkTrue(IpMatcher::matches('203.0.113.42', '203.0.113.0/24'));
+    checkSame(false, IpMatcher::matches('198.51.100.42', '203.0.113.0/24'));
 });
 
 $ssoOutput = [];

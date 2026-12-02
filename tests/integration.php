@@ -10,10 +10,13 @@ use DomainSolutions\Alert\AlertRepository;
 use DomainSolutions\Alert\EmailMessage;
 use DomainSolutions\Alert\EmailRenderer;
 use DomainSolutions\Alert\MailerInterface;
+use DomainSolutions\Api\ApiKeyRepository;
+use DomainSolutions\Api\ApiRateLimiter;
 use DomainSolutions\App;
 use DomainSolutions\Ddns\DdnsRepository;
 use DomainSolutions\Dns\AwsCredentialsRepository;
 use DomainSolutions\I18n\Translator;
+use DomainSolutions\Net\IpMatcher;
 use DomainSolutions\Registrar\DomainStatus;
 use DomainSolutions\Registrar\RegistrarDomain;
 use DomainSolutions\Registrar\RegistrarRepository;
@@ -61,13 +64,15 @@ $db->execute('DELETE FROM registrar_domains');
 $db->execute('DELETE FROM ddns_entries');
 $db->execute('DELETE FROM ddns_auth_failures');
 $db->execute('DELETE FROM aws_credentials');
+$db->execute('DELETE FROM api_request_log');
+$db->execute('DELETE FROM api_keys');
 
 check('migrations created the expected schema', function () use ($db): void {
     $count = (int) ($db->scalar('SELECT COUNT(*) FROM schema_migrations') ?? 0);
     if ($count < 6) {
         throw new RuntimeException('Expected at least 6 migrations, got ' . $count);
     }
-    foreach (['users', 'ddns_entries', 'registrar_domains', 'settings', 'alert_state', 'alert_log'] as $table) {
+    foreach (['users', 'ddns_entries', 'registrar_domains', 'settings', 'alert_state', 'alert_log', 'api_keys', 'api_request_log'] as $table) {
         if (!$db->tableExists($table)) {
             throw new RuntimeException('Missing table ' . $table);
         }
@@ -191,6 +196,89 @@ check('settings secret round-trip', function () use ($app): void {
     $settings->setSecret('smtp_password', 'smtp-secret');
     $settings->forget();
     same('smtp-secret', $settings->secret('smtp_password'));
+});
+
+check('API keys are hashed at rest, rotate safely and honour the allow-list', function () use ($app): void {
+    $db = $app->db;
+    $keys = new ApiKeyRepository($db, $app->clock);
+    same(0, $keys->count());
+
+    $created = $keys->create('Integration key', "203.0.113.0/24\n2001:db8::/48");
+    if (preg_match('/^ds_[a-f0-9]{48}$/', $created['key']) !== 1) {
+        throw new RuntimeException('Unexpected secret shape: ' . $created['key']);
+    }
+    same(hash('sha256', $created['key']), (string) $db->scalar('SELECT key_hash FROM api_keys WHERE id = ?', [$created['id']]));
+    same(substr($created['key'], 0, 11), (string) $db->scalar('SELECT key_prefix FROM api_keys WHERE id = ?', [$created['id']]));
+
+    same(true, $keys->labelExists('Integration key'));
+    same(false, $keys->labelExists('Integration key', $created['id']));
+    same($created['id'], (int) ($keys->authenticate($created['key'])['id'] ?? 0));
+    same(null, $keys->authenticate('ds_' . str_repeat('0', 48)));
+    same(null, $keys->authenticate('not-a-secret'));
+
+    // The router enforces the allow-list with the same matcher the UI validates.
+    same(true, IpMatcher::matches('203.0.113.7', (string) $keys->find($created['id'])['allowed_ips']));
+    same(false, IpMatcher::matches('198.51.100.7', (string) $keys->find($created['id'])['allowed_ips']));
+
+    $rotated = $keys->rotate($created['id']);
+    if (!is_string($rotated)) {
+        throw new RuntimeException('Rotating a key must return the new secret.');
+    }
+    same(null, $keys->authenticate($created['key']));
+    same($created['id'], (int) ($keys->authenticate($rotated)['id'] ?? 0));
+
+    $keys->update($created['id'], 'Renamed key', '');
+    $row = $keys->find($created['id']);
+    same('Renamed key', $row['label'] ?? null);
+    same('', $row['allowed_ips'] ?? null);
+    same($created['id'], (int) ($keys->authenticate($rotated)['id'] ?? 0));
+
+    $keys->setActive($created['id'], false);
+    same(null, $keys->authenticate($rotated));
+    $keys->setActive($created['id'], true);
+    $keys->touch($created['id'], '203.0.113.7');
+    $row = $keys->find($created['id']);
+    same(1, (int) $row['request_count']);
+    same('203.0.113.7', $row['last_used_ip'] ?? null);
+
+    $keys->delete($created['id']);
+    same(0, $keys->count());
+});
+
+check('API request log powers the rate limiter, the summary and pruning', function () use ($app): void {
+    $db = $app->db;
+    $keys = new ApiKeyRepository($db, $app->clock);
+    $limiter = new ApiRateLimiter($db, $app->clock);
+    $created = $keys->create('Limiter key', '');
+
+    $limiter->record($created['id'], 'get', '/api/v1/domains', 200, '198.51.100.7', 12);
+    $limiter->record(null, 'get', '/api/v1/meta', 401, '198.51.100.8', 3);
+    same(2, $limiter->summary()['total']);
+    same(2, $limiter->summary()['last_24h']);
+    same(1, $limiter->summary()['errors_24h']);
+    same(8, $limiter->summary()['avg_ms_24h']);
+
+    $recent = $limiter->recent(5);
+    same(2, count($recent));
+    same('/api/v1/meta', $recent[0]['path'] ?? null);
+    same('Limiter key', $recent[1]['label'] ?? null);
+
+    same(false, $limiter->tooMany($created['id'], 5));
+    for ($i = 0; $i < 4; $i++) {
+        $limiter->record($created['id'], 'GET', '/api/v1/domains', 200, '198.51.100.7', 5);
+    }
+    same(true, $limiter->tooMany($created['id'], 5));
+    same(false, $limiter->tooMany($created['id'], 0));
+    same(false, $limiter->tooMany($created['id'], 6));
+
+    $db->execute(
+        'INSERT INTO api_request_log (api_key_id, method, path, status_code, ip_address, duration_ms, created_at) VALUES (NULL, ?, ?, ?, ?, ?, ?)',
+        ['GET', '/api/v1/meta', 200, '198.51.100.9', 1, $app->clock->now()->modify('-90 days')->format('Y-m-d H:i:s')]
+    );
+    same(1, $limiter->prune(30));
+    same(6, $limiter->summary()['total']);
+
+    $keys->delete($created['id']);
 });
 
 echo "\n{$checks} integration checks, {$failures} failed.\n";

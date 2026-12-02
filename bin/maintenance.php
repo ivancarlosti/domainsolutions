@@ -19,12 +19,16 @@ $deletedFailures = $db->affected('DELETE FROM ddns_auth_failures WHERE created_a
 $deletedAlertLogs = $db->affected('DELETE FROM alert_log WHERE sent_at < ?', [$alertLogCutoff]);
 $deletedAlerts = $db->affected('DELETE FROM alert_state WHERE resolved_at IS NOT NULL AND resolved_at < ?', [$resolvedCutoff]);
 $deletedDomains = $db->affected('DELETE FROM registrar_domains WHERE is_present = 0 AND last_seen_at < ?', [$absentCutoff]);
+$apiLogDays = $app->settings->int('api_log_retention_days', 30);
+$apiLogCutoff = $now->modify('-' . max(1, $apiLogDays) . ' days')->format('Y-m-d H:i:s');
+$deletedApiLogs = $db->affected('DELETE FROM api_request_log WHERE created_at < ?', [$apiLogCutoff]);
 
 fwrite(STDOUT, sprintf(
-    "Maintenance complete: %d DDNS logs, %d auth failures, %d alert logs, %d alert states, %d absent domains removed.\n",
+    "Maintenance complete: %d DDNS logs, %d auth failures, %d alert logs, %d alert states, %d absent domains, %d API requests removed.\n",
     $deletedLogs,
     $deletedFailures,
     $deletedAlertLogs,
     $deletedAlerts,
-    $deletedDomains
+    $deletedDomains,
+    $deletedApiLogs
 ));
