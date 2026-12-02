@@ -1,3 +1,10 @@
+# [8.9.0](https://github.com/ivancarlosti/domainsolutions/compare/v8.8.1...v8.9.0) (2026-12-02)
+
+
+### Features
+
+* **toolbox:** add pure-PHP network toolbox and REST API ([b56a7bc](https://github.com/ivancarlosti/domainsolutions/commit/b56a7bcae52a92aec2f66dd3f354a4112b243f4d))
+
 ## [8.8.1](https://github.com/ivancarlosti/domainsolutions/compare/v8.8.0...v8.8.1) (2026-12-01)
 
 # [8.8.0](https://github.com/ivancarlosti/domainsolutions/compare/v8.7.0...v8.8.0) (2026-12-01)
