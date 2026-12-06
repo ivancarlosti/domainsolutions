@@ -997,19 +997,24 @@ test('IP allow-lists accept addresses, CIDR ranges and comments', function (): v
     checkSame(false, IpMatcher::matches('198.51.100.42', '203.0.113.0/24'));
 });
 
-test('NIC.BR manual entries validate domains and match RDAP entity handles', function (): void {
-    checkTrue(NicBrRegistrar::isValidDomain('ivancarlos.com.br'));
+test('Registro.br manual entries validate domains and match RDAP entity handles', function (): void {
+    checkTrue(NicBrRegistrar::isValidDomain('exemplo.com.br'));
     checkTrue(NicBrRegistrar::isValidDomain('example.br'));
-    checkSame(false, NicBrRegistrar::isValidDomain('ivancarlos.com'));
-    checkSame(false, NicBrRegistrar::isValidDomain('https://ivancarlos.com.br'));
-    checkTrue(NicBrRegistrar::isValidHandle('09.082.606/0001-98'));
+    checkSame(false, NicBrRegistrar::isValidDomain('exemplo.com'));
+    checkSame(false, NicBrRegistrar::isValidDomain('https://exemplo.com.br'));
+    checkTrue(NicBrRegistrar::isValidHandle('12.ABC.345/01DE-35'));
     checkSame(false, NicBrRegistrar::isValidHandle('   '));
-    checkSame('09082606000198', NicBrRegistrar::normalizeHandle('09.082.606/0001-98'));
+    checkSame('12ABC34501DE35', NicBrRegistrar::normalizeHandle('12.ABC.345/01DE-35'));
     checkSame(
-        ['09082606000198', 'ICA21', 'OTHER'],
+        ['exemplo.com.br', 'outro.com.br'],
+        NicBrRegistrar::parseDomainList(" Exemplo.com.br\nOUTRO.com.br, exemplo.com.br ")
+    );
+    checkSame([], NicBrRegistrar::parseDomainList("  \n , ; "));
+    checkSame(
+        ['12ABC34501DE35', 'ICA21', 'OTHER'],
         NicBrRegistrar::entityHandles([
             'entities' => [
-                ['handle' => '09082606000198', 'entities' => [['handle' => 'ICA21']]],
+                ['handle' => '12ABC34501DE35', 'entities' => [['handle' => 'ICA21']]],
                 ['handle' => 'OTHER'],
             ],
         ])

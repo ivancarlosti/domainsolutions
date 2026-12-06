@@ -384,14 +384,16 @@
     "api.log_ms": "{ms} 毫秒",
     "api.log_pruned": "已删除 {count} 条旧请求。",
     "api.meta_hint": "GET /api/v1/meta 返回端点列表、工具目录以及调用密钥的限制。",
-    "registrar.provider.nicbr": "NIC.BR (Registro.br)",
+    "registrar.provider.nicbr": "Registro.br",
     "registrars.missing": "No longer owned",
     "registrars.manual": "Manual",
     "registrars.verify": "Verify now",
-    "registrars.manual_add": "Add a NIC.BR domain",
-    "registrars.manual_add_help": "Registro.br has no domain-list API. Add the domain and the RDAP entity handle that identifies the registrant; ownership is verified against public RDAP data.",
+    "registrars.manual_add": "Add Registro.br domains",
+    "registrars.manual_add_help": "Registro.br has no domain-list API. Add one .br domain per line and the RDAP entity handle that identifies the registrant; ownership is verified against public RDAP data.",
+    "registrars.manual_domains_help": "One domain per line. Commas, semicolons and spaces also work.",
+    "registrars.manual_none": "Enter at least one domain.",
     "registrars.manual_handle": "Expected RDAP entity handle",
-    "registrars.manual_handle_help": "Example: 09082606000198 for ivancarlos.com.br. Punctuation and case are ignored.",
+    "registrars.manual_handle_help": "Example: 12.ABC.345/01DE-35 for exemplo.com.br. Dots, dashes and slashes are ignored.",
     "registrars.manual_submit": "Add and verify",
     "registrars.manual_expected": "Expected handle: {handle}",
     "registrars.manual_verified": "{domain} was added and the RDAP handle matches.",
@@ -410,5 +412,5 @@
     "settings.registrar_sync_interval_help": "24 = once a day. Allowed range: 1 to 720 hours.",
     "settings.registrar_sync_invalid": "The sync interval must be between 1 and 720 hours.",
     "settings.registrar_sync_cron": "Run every few minutes from cron: php bin/registrars-sync.php --due (Docker: docker exec domainsolutions php /var/www/html/bin/registrars-sync.php --due).",
-    "settings.registrars_manual_note": "NIC.BR has no API: add its domains manually on the Registrars page and verify them through RDAP."
+    "settings.registrars_manual_note": "Registro.br has no API: add its domains manually on the Registrars page and verify them through RDAP."
 }

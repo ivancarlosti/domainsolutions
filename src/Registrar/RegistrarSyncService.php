@@ -50,7 +50,7 @@ final class RegistrarSyncService
             $domains = $registrar->fetchDomains();
             $state = $this->repository->syncState($provider, $account);
             $previousCount = (int) ($state['last_domain_count'] ?? 0);
-            // NIC.BR is RDAP-verified and may legitimately return no owned
+            // Registro.br is RDAP-verified and may legitimately return no owned
             // domains, which marks the manual entries as missing instead of
             // treating the result as a provider failure.
             if ($domains === [] && $previousCount > 0 && $provider !== NicBrRegistrar::PROVIDER) {

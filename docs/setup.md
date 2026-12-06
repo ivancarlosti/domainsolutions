@@ -120,7 +120,7 @@ the legacy column. Existing DDNS clients continue to send the same password.
 * **SSO denied** - check `KEYCLOAK_ACCOUNTS`, the local user record, and the
   Keycloak redirect URI.
 * **No registrar domains** - verify environment credentials and run a sync from
-  **Registrars** or `bin/registrars-sync.php`. NIC.BR domains are added manually
+  **Registrars** or `bin/registrars-sync.php`. Registro.br domains are added manually
   on the same page with their RDAP entity handle.
 * **Alerts not delivered** - configure SMTP in **Settings** and use the test
   e-mail form before enabling alerts.

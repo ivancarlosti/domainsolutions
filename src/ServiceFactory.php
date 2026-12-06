@@ -84,7 +84,7 @@ final class ServiceFactory
     {
         $registrar = $this->registrarPool()->get(NicBrRegistrar::PROVIDER);
         if (!$registrar instanceof NicBrRegistrar) {
-            throw new \RuntimeException('The NIC.BR registrar is not available.');
+            throw new \RuntimeException('The Registro.br registrar is not available.');
         }
 
         return $registrar;

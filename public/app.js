@@ -10,6 +10,54 @@
     });
   });
 
+  // Buttons inside a provider card reveal the matching panel on demand.
+  document.querySelectorAll('[data-toggle-panel]').forEach((button) => {
+    const panel = document.getElementById(button.getAttribute('data-toggle-panel') || '');
+    if (!panel) return;
+    button.addEventListener('click', () => {
+      const willOpen = panel.hidden;
+      panel.hidden = !willOpen;
+      button.setAttribute('aria-expanded', willOpen ? 'true' : 'false');
+      if (willOpen) {
+        panel.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+        const field = panel.querySelector('textarea, input:not([type="hidden"])');
+        if (field) field.focus({ preventScroll: true });
+      }
+    });
+  });
+
+  // Filters apply as soon as a select changes, with a short debounce for typing.
+  document.querySelectorAll('form[data-live-filter]').forEach((form) => {
+    let timer = 0;
+    const submit = () => {
+      window.clearTimeout(timer);
+      if (typeof form.requestSubmit === 'function') {
+        form.requestSubmit();
+      } else {
+        form.submit();
+      }
+    };
+
+    form.querySelectorAll('select').forEach((select) => {
+      select.addEventListener('change', submit);
+    });
+
+    form.querySelectorAll('input[type="search"], input[name="search"]').forEach((input) => {
+      input.addEventListener('input', () => {
+        window.clearTimeout(timer);
+        timer = window.setTimeout(submit, 350);
+      });
+    });
+  });
+
+  // Keep the cursor in the search box after a live reload.
+  const liveSearch = document.querySelector('form[data-live-filter] input[type="search"]');
+  if (liveSearch && new URLSearchParams(window.location.search).has('search')) {
+    const end = liveSearch.value.length;
+    liveSearch.focus({ preventScroll: true });
+    liveSearch.setSelectionRange(end, end);
+  }
+
   document.querySelectorAll('table').forEach((table) => {
     const headers = Array.from(table.querySelectorAll('thead th.sortable'));
     headers.forEach((header) => {

@@ -264,7 +264,17 @@ textarea { resize: vertical; }
 .inline-fields > * { flex: 1 1 120px; }
 .inline-fields .btn { flex: 0 0 auto; }
 .filter-bar { display: flex; align-items: center; gap: .45rem; flex-wrap: wrap; }
+.filter-bar[data-live-filter] {
+  gap: .5rem;
+  margin: 0 0 1.15rem;
+  padding: .6rem .65rem;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
 .filter-bar input, .filter-bar select { width: auto; min-width: 9rem; }
+.provider-actions { display: flex; align-items: center; gap: .45rem; flex-wrap: wrap; margin-top: .55rem; }
+.provider-actions form { margin: 0; }
 .grid-form {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));

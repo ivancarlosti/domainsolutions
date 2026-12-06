@@ -12,7 +12,7 @@ final class V010RegistrarManualOwnership
     public static function up(Database $db): void
     {
         // Expected RDAP entity handle for manually maintained registries such as
-        // NIC.BR (Registro.br), which does not expose a domain-list API.
+        // Registro.br, which does not expose a domain-list API.
         Schema::addColumn(
             $db,
             'registrar_domains',

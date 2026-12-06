@@ -35,7 +35,7 @@ final class RegistrarPool
             'aws' => new AwsRoute53DomainsRegistrar($http, $awsCredentials),
         ];
         if ($repository !== null) {
-            // NIC.BR has no list API; entries are added manually and verified
+            // Registro.br has no list API; entries are added manually and verified
             // through RDAP.
             $this->registrars['nicbr'] = new NicBrRegistrar($repository, new RdapClient($http));
         }

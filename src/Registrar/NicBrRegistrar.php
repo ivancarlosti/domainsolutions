@@ -10,7 +10,7 @@ use DomainSolutions\Tools\RdapClient;
 use DomainSolutions\Tools\ToolException;
 
 /**
- * Manual NIC.BR (Registro.br) entries.
+ * Manual Registro.br entries.
  *
  * Registro.br has no domain-list API, so the operator adds each domain with the
  * RDAP entity handle that identifies the registrant. RDAP is the source of
@@ -79,6 +79,27 @@ final class NicBrRegistrar implements RegistrarInterface
         return strtoupper((string) preg_replace('/[^A-Za-z0-9]/', '', $handle));
     }
 
+    /**
+     * Split a free-form list of domains into unique, lower-case entries.
+     *
+     * The textarea asks for one domain per line, but commas, semicolons and
+     * spaces are accepted too so a pasted list keeps working.
+     *
+     * @return list<string>
+     */
+    public static function parseDomainList(string $raw): array
+    {
+        $domains = [];
+        foreach (preg_split('/[\s,;]+/', $raw) ?: [] as $candidate) {
+            $domain = strtolower(trim((string) $candidate));
+            if ($domain !== '') {
+                $domains[$domain] = $domain;
+            }
+        }
+
+        return array_values($domains);
+    }
+
     public static function isValidDomain(string $domain): bool
     {
         $domain = strtolower(trim($domain));
@@ -107,7 +128,7 @@ final class NicBrRegistrar implements RegistrarInterface
             if (preg_match('/HTTP (404|410)\b/', $e->getMessage()) === 1) {
                 return null;
             }
-            throw new RegistrarException('NIC.BR RDAP lookup failed for ' . $domain . '.');
+            throw new RegistrarException('Registro.br RDAP lookup failed for ' . $domain . '.');
         }
 
         $expected = self::normalizeHandle($expectedHandle);

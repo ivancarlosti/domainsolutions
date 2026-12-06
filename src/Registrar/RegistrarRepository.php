@@ -158,7 +158,7 @@ final class RegistrarRepository
     }
 
     /**
-     * Manually maintained registries (NIC.BR) store the expected RDAP entity
+     * Manually maintained registries (Registro.br) store the expected RDAP entity
      * handle next to the domain. Re-adding a domain only changes the handle;
      * the next verification decides whether it is present.
      */

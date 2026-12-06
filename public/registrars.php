@@ -48,25 +48,52 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 
     if (isset($_POST['add_manual'])) {
-        $domain = strtolower(trim((string) ($_POST['manual_domain'] ?? '')));
-        $handle = trim((string) ($_POST['manual_handle'] ?? ''));
-        if (!NicBrRegistrar::isValidDomain($domain)) {
-            Session::flash('error', $view->t('registrars.manual_invalid_domain'));
+        $rawDomains = $_POST['manual_domains'] ?? $_POST['manual_domain'] ?? '';
+        $rawDomains = is_string($rawDomains) ? $rawDomains : '';
+        $rawHandle = $_POST['manual_handle'] ?? '';
+        $rawHandle = is_string($rawHandle) ? $rawHandle : '';
+
+        $domains = NicBrRegistrar::parseDomainList($rawDomains);
+        $valid = array_values(array_filter(
+            $domains,
+            static fn (string $domain): bool => NicBrRegistrar::isValidDomain($domain)
+        ));
+        $invalid = array_values(array_diff($domains, $valid));
+        $handle = NicBrRegistrar::normalizeHandle($rawHandle);
+
+        if ($domains === []) {
+            Session::flash('error', $view->t('registrars.manual_none'));
         } elseif (!NicBrRegistrar::isValidHandle($handle)) {
             Session::flash('error', $view->t('registrars.manual_invalid_handle'));
         } else {
-            $repository->addManual(NicBrRegistrar::PROVIDER, NicBrRegistrar::ACCOUNT, $domain, $handle);
-            $result = $service->sync(NicBrRegistrar::PROVIDER);
-            $row = $repository->findByProviderDomain(NicBrRegistrar::PROVIDER, NicBrRegistrar::ACCOUNT, $domain);
-            if ((int) ($row['is_present'] ?? 0) === 1) {
-                Session::flash('success', $view->t('registrars.manual_verified', ['domain' => $domain]));
-            } elseif (!$result->ok && !$result->skipped) {
-                Session::flash('error', $view->t('registrars.manual_lookup_failed', ['domain' => $domain, 'error' => $result->error]));
-            } else {
-                Session::flash('warning', $view->t('registrars.manual_unverified', ['domain' => $domain]));
+            if ($invalid !== []) {
+                Session::flash('error', $view->t('registrars.manual_invalid_domain'));
+            }
+
+            if ($valid !== []) {
+                foreach ($valid as $domain) {
+                    $repository->addManual(NicBrRegistrar::PROVIDER, NicBrRegistrar::ACCOUNT, $domain, $handle);
+                }
+
+                $result = $service->sync(NicBrRegistrar::PROVIDER);
+                if (!$result->ok && !$result->skipped) {
+                    Session::flash('error', $view->t('registrars.manual_lookup_failed', [
+                        'domain' => implode(', ', $valid),
+                        'error' => $result->error,
+                    ]));
+                } else {
+                    foreach ($valid as $domain) {
+                        $row = $repository->findByProviderDomain(NicBrRegistrar::PROVIDER, NicBrRegistrar::ACCOUNT, $domain);
+                        if ((int) ($row['is_present'] ?? 0) === 1) {
+                            Session::flash('success', $view->t('registrars.manual_verified', ['domain' => $domain]));
+                        } else {
+                            Session::flash('warning', $view->t('registrars.manual_unverified', ['domain' => $domain]));
+                        }
+                    }
+                }
             }
         }
-        header('Location: registrars.php', true, 303);
+        header('Location: registrars.php?add=1', true, 303);
         exit;
     }
 
@@ -96,6 +123,7 @@ $meta = $pool->metadata();
 $hasConfigured = array_filter($meta, static fn (array $m): bool => $m['configured']) !== [];
 $statuses = DomainStatus::cases();
 $now = $app->clock->now();
+$manualOpen = isset($_GET['add']);
 
 $view->head($view->t('registrars.title'), 'app-page');
 $view->nav('registrars', $user);
@@ -150,29 +178,37 @@ if (!$hasConfigured) {
             <?php if ($state !== null && !empty($state['last_error'])): ?>
                 <p class="error-text small"><?= $view->e(mb_substr((string) $state['last_error'], 0, 220)) ?></p>
             <?php endif; ?>
-            <?php if ($provider['configured']): ?>
-                <form method="post" action="registrars.php" class="inline-form">
-                    <?= $view->csrfField() ?>
-                    <input type="hidden" name="provider" value="<?= $view->e($provider['id']) ?>">
-                    <button type="submit" name="sync_provider" value="1" class="btn btn-sm"><?= $view->e($view->t($isManual ? 'registrars.verify' : 'registrars.sync')) ?></button>
-                </form>
-            <?php endif; ?>
+            <div class="provider-actions">
+                <?php if ($provider['configured']): ?>
+                    <form method="post" action="registrars.php" class="inline-form">
+                        <?= $view->csrfField() ?>
+                        <input type="hidden" name="provider" value="<?= $view->e($provider['id']) ?>">
+                        <button type="submit" name="sync_provider" value="1" class="btn btn-sm"><?= $view->e($view->t($isManual ? 'registrars.verify' : 'registrars.sync')) ?></button>
+                    </form>
+                <?php endif; ?>
+                <?php if ($isManual): ?>
+                    <button type="button" class="btn btn-sm" data-toggle-panel="manual-domains" aria-controls="manual-domains" aria-expanded="<?= $manualOpen ? 'true' : 'false' ?>">
+                        <?= $view->e($view->t('registrars.manual_add')) ?>
+                    </button>
+                <?php endif; ?>
+            </div>
         </article>
     <?php endforeach; ?>
 </section>
 
-<section class="card" id="manual-domains">
+<section class="card" id="manual-domains" <?= $manualOpen ? '' : 'hidden' ?>>
     <div class="card-header"><h2><?= $view->e($view->t('registrars.manual_add')) ?></h2></div>
     <p class="muted small"><?= $view->e($view->t('registrars.manual_add_help')) ?></p>
     <form method="post" action="registrars.php" class="grid-form">
         <?= $view->csrfField() ?>
         <div>
-            <label for="manual_domain"><?= $view->e($view->t('common.domain')) ?></label>
-            <input id="manual_domain" name="manual_domain" required maxlength="253" placeholder="example.com.br" autocomplete="off">
+            <label for="manual_domains"><?= $view->e($view->t('common.domain')) ?></label>
+            <textarea id="manual_domains" name="manual_domains" required rows="4" maxlength="4000" placeholder="exemplo.com.br&#10;meusite.com.br" autocomplete="off" spellcheck="false"></textarea>
+            <p class="field-hint"><?= $view->e($view->t('registrars.manual_domains_help')) ?></p>
         </div>
         <div>
             <label for="manual_handle"><?= $view->e($view->t('registrars.manual_handle')) ?></label>
-            <input id="manual_handle" name="manual_handle" required maxlength="191" placeholder="09082606000198" autocomplete="off">
+            <input id="manual_handle" name="manual_handle" required maxlength="191" placeholder="12.ABC.345/01DE-35" autocomplete="off" spellcheck="false">
             <p class="field-hint"><?= $view->e($view->t('registrars.manual_handle_help')) ?></p>
         </div>
         <div class="form-actions">
@@ -186,7 +222,7 @@ if (!$hasConfigured) {
     <div class="card-header">
         <h2><?= $view->e($view->t('registrars.pool')) ?> <span class="muted">(<?= $view->e($view->translator()->formatNumber($data['total'])) ?>)</span></h2>
     </div>
-    <form method="get" action="registrars.php" class="filter-bar">
+    <form method="get" action="registrars.php" class="filter-bar" data-live-filter>
         <select name="provider" aria-label="<?= $view->e($view->t('registrars.filter_provider')) ?>">
             <option value=""><?= $view->e($view->t('common.all_providers')) ?></option>
             <?php foreach ($meta as $provider): ?>
@@ -205,8 +241,7 @@ if (!$hasConfigured) {
                 <option value="<?= $days ?>" <?= $filters['days'] === $days ? 'selected' : '' ?>><?= $view->e($view->t('common.next_days', ['days' => $days])) ?></option>
             <?php endforeach; ?>
         </select>
-        <input type="search" name="search" value="<?= $view->e($filters['search']) ?>" placeholder="<?= $view->e($view->t('common.search')) ?>" aria-label="<?= $view->e($view->t('common.search')) ?>">
-        <button type="submit" class="btn btn-sm"><?= $view->e($view->t('common.filter')) ?></button>
+        <input type="search" name="search" value="<?= $view->e($filters['search']) ?>" placeholder="<?= $view->e($view->t('common.search')) ?>" aria-label="<?= $view->e($view->t('common.search')) ?>" autocomplete="off">
         <a class="btn btn-sm btn-ghost" href="registrars.php"><?= $view->e($view->t('common.reset')) ?></a>
     </form>
 

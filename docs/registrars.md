@@ -1,12 +1,12 @@
 # Registrars
 
 The registrar pool normalizes domain data from five API providers without hiding
-which fields a provider actually returns. NIC.BR (Registro.br) is supported as a
-manual provider because it has no domain-list API; see below.
+which fields a provider actually returns. Registro.br is supported as a manual
+provider because it has no domain-list API; see below.
 
 ## Capability matrix
 
-| Capability | ENOM | OpenSRS | OpenProvider | 101Domain | AWS Route 53 Domains | NIC.BR (manual) |
+| Capability | ENOM | OpenSRS | OpenProvider | 101Domain | AWS Route 53 Domains | Registro.br (manual) |
 | --- | --- | --- | --- | --- | --- | --- |
 | Domain list | Yes | Yes | Yes | Yes | Yes | Manual |
 | Expiry | Yes | Yes | Yes | Yes | Yes | RDAP |
@@ -265,12 +265,13 @@ Policy notes:
 4. OpenSRS only: `php bin/opensrs-probe.php --lookup --check-ip` proves the
    username, signature and IP allow-list before the full sync.
 
-## NIC.BR (Registro.br) manual domains
+## Registro.br manual domains
 
-Registro.br does not publish a domain-list API. On the **Registrars** page, add a
-`.br` domain together with the expected RDAP entity handle that identifies the
-registrant — for example `09082606000198` for `ivancarlos.com.br`, the
-registrant's CNPJ. Punctuation and case are ignored when comparing.
+Registro.br does not publish a domain-list API. On the **Registrars** page, open
+the **Add Registro.br domains** panel and enter one `.br` domain per line,
+together with the expected RDAP entity handle that identifies the registrant —
+for example `12.ABC.345/01DE-35` for `exemplo.com.br`, the registrant's CNPJ.
+Dots, dashes, slashes and case are ignored when comparing.
 
 The application queries public RDAP and checks every returned entity handle,
 including nested entities:
@@ -280,7 +281,7 @@ including nested entities:
 * If the handle does not match (or RDAP no longer has the domain), the row is
   shown in red with **No longer owned** and a trash button. Use it to remove an
   entry you do not own.
-* **Verify now** re-checks every manual NIC.BR entry. A transient RDAP failure
+* **Verify now** re-checks every manual Registro.br entry. A transient RDAP failure
   aborts the verification and keeps the previous state; a 404 or handle mismatch
   marks that row missing.
 * A manual entry can be re-added with a different handle; the next verification
@@ -291,7 +292,7 @@ including nested entities:
 `bin/registrars-sync.php` (or **Sync now**) performs a full list call:
 
 1. Acquire a per-provider file lock and mark the sync running.
-2. Fetch domains with paginated provider calls. NIC.BR entries are verified
+2. Fetch domains with paginated provider calls. Registro.br entries are verified
    against RDAP one by one.
 3. Upsert every domain, updating `last_seen_at` and `last_synced_at`.
 4. Mark (`is_present=0`) domains missing from a **fully successful** response.
@@ -301,7 +302,7 @@ including nested entities:
 
 A provider returning an empty list after previously returning domains is treated
 as a failure, so a transient API problem cannot wipe the pool. A failed request
-never prunes data. NIC.BR is the exception: an RDAP result with no matching
+never prunes data. Registro.br is the exception: an RDAP result with no matching
 handles legitimately means the manual entries are no longer owned.
 
 The CLI exits non-zero when a configured provider fails. `--provider=openprovider`

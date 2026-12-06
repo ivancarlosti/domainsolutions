@@ -171,51 +171,56 @@ check('registrar repository upserts and soft-deletes', function () use ($app): v
     same(2, $repo->paginate([], 1, 50, true)['total'], 'the UI can include missing rows');
 });
 
-check('manual NIC.BR entries verify ownership and only missing rows can be deleted', function () use ($app): void {
+check('manual Registro.br entries verify ownership and only missing rows can be deleted', function () use ($app): void {
     $db = $app->db;
     $repo = new RegistrarRepository($db, $app->clock);
     $db->execute('DELETE FROM registrar_domains WHERE provider = ?', [NicBrRegistrar::PROVIDER]);
 
     $rdap = new RdapClient(new FakeRdapHttp(new HttpResponse(200, [], (string) json_encode([
         'objectClassName' => 'domain',
-        'handle' => 'ivancarlos.com.br',
-        'ldhName' => 'ivancarlos.com.br',
+        'handle' => 'exemplo.com.br',
+        'ldhName' => 'exemplo.com.br',
         'status' => ['active'],
         'events' => [['eventAction' => 'expiration', 'eventDate' => '2033-04-17T18:03:46Z']],
         'nameservers' => [['ldhName' => 'ns1.example.com']],
         'entities' => [
-            ['handle' => '09082606000198', 'roles' => ['registrant']],
+            ['handle' => '12ABC34501DE35', 'roles' => ['registrant']],
         ],
     ]))));
     $nicbr = new NicBrRegistrar($repo, $rdap);
 
-    $repo->addManual(NicBrRegistrar::PROVIDER, NicBrRegistrar::ACCOUNT, 'ivancarlos.com.br', '09.082.606/0001-98');
-    $row = $repo->findByProviderDomain(NicBrRegistrar::PROVIDER, NicBrRegistrar::ACCOUNT, 'ivancarlos.com.br');
+    $repo->addManual(
+        NicBrRegistrar::PROVIDER,
+        NicBrRegistrar::ACCOUNT,
+        'exemplo.com.br',
+        NicBrRegistrar::normalizeHandle('12.ABC.345/01DE-35')
+    );
+    $row = $repo->findByProviderDomain(NicBrRegistrar::PROVIDER, NicBrRegistrar::ACCOUNT, 'exemplo.com.br');
     same(0, (int) ($row['is_present'] ?? 1));
-    same('09.082.606/0001-98', $row['expected_handle'] ?? null);
+    same('12ABC34501DE35', $row['expected_handle'] ?? null);
 
     $domains = $nicbr->fetchDomains();
     same(1, count($domains));
-    same('ivancarlos.com.br', $domains[0]->domain);
+    same('exemplo.com.br', $domains[0]->domain);
     same(DomainStatus::Active, $domains[0]->status);
     same('2033-04-17', $domains[0]->expiresAt?->format('Y-m-d'));
     same(['ns1.example.com'], $domains[0]->nameservers);
 
     // A successful verification marks the row present and preserves the handle.
-    $repo->upsertManyAndPrune(NicBrRegistrar::PROVIDER, NicBrRegistrar::ACCOUNT, $domains, ['ivancarlos.com.br']);
-    $row = $repo->findByProviderDomain(NicBrRegistrar::PROVIDER, NicBrRegistrar::ACCOUNT, 'ivancarlos.com.br');
+    $repo->upsertManyAndPrune(NicBrRegistrar::PROVIDER, NicBrRegistrar::ACCOUNT, $domains, ['exemplo.com.br']);
+    $row = $repo->findByProviderDomain(NicBrRegistrar::PROVIDER, NicBrRegistrar::ACCOUNT, 'exemplo.com.br');
     same(1, (int) ($row['is_present'] ?? 0));
-    same('09.082.606/0001-98', $row['expected_handle'] ?? null);
+    same('12ABC34501DE35', $row['expected_handle'] ?? null);
     same(false, $repo->deleteMissing((int) $row['id']), 'an owned domain cannot be removed');
 
     // A different handle makes the domain unverified/missing; now it can go.
     $db->execute('UPDATE registrar_domains SET expected_handle = ? WHERE id = ?', ['999', (int) $row['id']]);
     same([], $nicbr->fetchDomains());
     $repo->upsertManyAndPrune(NicBrRegistrar::PROVIDER, NicBrRegistrar::ACCOUNT, [], []);
-    $row = $repo->findByProviderDomain(NicBrRegistrar::PROVIDER, NicBrRegistrar::ACCOUNT, 'ivancarlos.com.br');
+    $row = $repo->findByProviderDomain(NicBrRegistrar::PROVIDER, NicBrRegistrar::ACCOUNT, 'exemplo.com.br');
     same(0, (int) ($row['is_present'] ?? 1));
     same(true, $repo->deleteMissing((int) $row['id']));
-    same(null, $repo->findByProviderDomain(NicBrRegistrar::PROVIDER, NicBrRegistrar::ACCOUNT, 'ivancarlos.com.br'));
+    same(null, $repo->findByProviderDomain(NicBrRegistrar::PROVIDER, NicBrRegistrar::ACCOUNT, 'exemplo.com.br'));
 
     $db->execute('DELETE FROM registrar_domains WHERE provider = ?', [NicBrRegistrar::PROVIDER]);
 });
