@@ -1,3 +1,10 @@
+# [8.12.0](https://github.com/ivancarlosti/domainsolutions/compare/v8.11.0...v8.12.0) (2026-12-06)
+
+
+### Features
+
+* **registrars:** support batch Registro.br domain entry and streamline manual panel ([38c5163](https://github.com/ivancarlosti/domainsolutions/commit/38c5163804a71880fbb1e76865c18c00425302e8))
+
 # [8.11.0](https://github.com/ivancarlosti/domainsolutions/compare/v8.10.0...v8.11.0) (2026-12-06)
 
 
