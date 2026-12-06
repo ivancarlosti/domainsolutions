@@ -274,7 +274,8 @@ for example `12.ABC.345/01DE-35` for `exemplo.com.br`, the registrant's CNPJ.
 Dots, dashes, slashes and case are ignored when comparing.
 
 The application queries public RDAP and checks every returned entity handle,
-including nested entities:
+including nested entities. Verification is throttled to one domain every two
+seconds to stay below Registro.br's RDAP rate limit:
 
 * If the handle matches, the domain appears as an owned row and **cannot be
   removed** from the pool.

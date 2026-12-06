@@ -222,6 +222,17 @@ check('manual Registro.br entries verify ownership and only missing rows can be 
     same(true, $repo->deleteMissing((int) $row['id']));
     same(null, $repo->findByProviderDomain(NicBrRegistrar::PROVIDER, NicBrRegistrar::ACCOUNT, 'exemplo.com.br'));
 
+    // RDAP verification is throttled to one domain every two seconds.
+    $repo->addManual(NicBrRegistrar::PROVIDER, NicBrRegistrar::ACCOUNT, 'one.com.br', '12ABC34501DE35');
+    $repo->addManual(NicBrRegistrar::PROVIDER, NicBrRegistrar::ACCOUNT, 'two.com.br', '12ABC34501DE35');
+    $started = microtime(true);
+    $throttled = $nicbr->fetchDomains();
+    $elapsed = microtime(true) - $started;
+    same(2, count($throttled));
+    if ($elapsed < 2.0) {
+        throw new RuntimeException('Expected at least a two-second gap between RDAP lookups, got ' . round($elapsed, 3) . 's.');
+    }
+
     $db->execute('DELETE FROM registrar_domains WHERE provider = ?', [NicBrRegistrar::PROVIDER]);
 });
 

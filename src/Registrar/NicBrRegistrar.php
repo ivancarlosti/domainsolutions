@@ -21,6 +21,11 @@ final class NicBrRegistrar implements RegistrarInterface
     public const PROVIDER = 'nicbr';
     public const ACCOUNT = 'default';
 
+    /**
+     * Registro.br RDAP is rate-limited; verify one domain every two seconds.
+     */
+    private const LOOKUP_DELAY_US = 2_000_000;
+
     public function __construct(
         private RegistrarRepository $repository,
         private RdapClient $rdap
@@ -50,12 +55,18 @@ final class NicBrRegistrar implements RegistrarInterface
     public function fetchDomains(): array
     {
         $domains = [];
+        $firstLookup = true;
         foreach ($this->repository->manualDomains(self::PROVIDER, self::ACCOUNT) as $row) {
             $domain = strtolower(trim((string) ($row['domain'] ?? '')));
             $handle = trim((string) ($row['expected_handle'] ?? ''));
             if ($domain === '' || $handle === '') {
                 continue;
             }
+
+            if (!$firstLookup) {
+                usleep(self::LOOKUP_DELAY_US);
+            }
+            $firstLookup = false;
 
             $verified = $this->verify($domain, $handle);
             if ($verified !== null) {
