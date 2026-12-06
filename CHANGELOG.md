@@ -1,3 +1,10 @@
+# [8.11.0](https://github.com/ivancarlosti/domainsolutions/compare/v8.10.0...v8.11.0) (2026-12-06)
+
+
+### Features
+
+* **registrars:** add NIC.BR manual domains and interval-based automatic sync ([2129259](https://github.com/ivancarlosti/domainsolutions/commit/21292593aa7bbd6cac61cafef5fe8249bdb32d76))
+
 # [8.10.0](https://github.com/ivancarlosti/domainsolutions/compare/v8.9.0...v8.10.0) (2026-12-06)
 
 
