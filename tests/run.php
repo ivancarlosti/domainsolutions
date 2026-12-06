@@ -37,6 +37,7 @@ use DomainSolutions\Registrar\AwsRoute53DomainsRegistrar;
 use DomainSolutions\Registrar\Domain101Registrar;
 use DomainSolutions\Registrar\DomainStatus;
 use DomainSolutions\Registrar\EnomRegistrar;
+use DomainSolutions\Registrar\NicBrRegistrar;
 use DomainSolutions\Registrar\OpenProviderRegistrar;
 use DomainSolutions\Registrar\OpenSrsEnvelope;
 use DomainSolutions\Registrar\OpenSrsRegistrar;
@@ -994,6 +995,25 @@ test('IP allow-lists accept addresses, CIDR ranges and comments', function (): v
     checkSame(['203.0.113.10', '198.51.100.0/24'], IpMatcher::split("203.0.113.10\n\n198.51.100.0/24"));
     checkTrue(IpMatcher::matches('203.0.113.42', '203.0.113.0/24'));
     checkSame(false, IpMatcher::matches('198.51.100.42', '203.0.113.0/24'));
+});
+
+test('NIC.BR manual entries validate domains and match RDAP entity handles', function (): void {
+    checkTrue(NicBrRegistrar::isValidDomain('ivancarlos.com.br'));
+    checkTrue(NicBrRegistrar::isValidDomain('example.br'));
+    checkSame(false, NicBrRegistrar::isValidDomain('ivancarlos.com'));
+    checkSame(false, NicBrRegistrar::isValidDomain('https://ivancarlos.com.br'));
+    checkTrue(NicBrRegistrar::isValidHandle('09.082.606/0001-98'));
+    checkSame(false, NicBrRegistrar::isValidHandle('   '));
+    checkSame('09082606000198', NicBrRegistrar::normalizeHandle('09.082.606/0001-98'));
+    checkSame(
+        ['09082606000198', 'ICA21', 'OTHER'],
+        NicBrRegistrar::entityHandles([
+            'entities' => [
+                ['handle' => '09082606000198', 'entities' => [['handle' => 'ICA21']]],
+                ['handle' => 'OTHER'],
+            ],
+        ])
+    );
 });
 
 test('client address honours trusted proxies and ignores spoofed forwarding', function (): void {

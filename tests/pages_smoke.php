@@ -9,7 +9,7 @@ declare(strict_types=1);
 // Usage: php tests/pages_smoke.php [tools.php|manage_api.php|dashboard.php] [get|post]
 $page = $argv[1] ?? 'tools.php';
 $mode = $argv[2] ?? 'get';
-$allowed = ['tools.php', 'manage_api.php', 'dashboard.php'];
+$allowed = ['tools.php', 'manage_api.php', 'dashboard.php', 'registrars.php', 'settings.php'];
 if (!in_array($page, $allowed, true)) {
     fwrite(STDERR, "Unknown page {$page}\n");
     exit(2);

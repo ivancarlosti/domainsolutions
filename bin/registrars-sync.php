@@ -4,14 +4,26 @@ declare(strict_types=1);
 
 require __DIR__ . '/bootstrap.php';
 
-$options = getopt('', ['provider::']);
+$options = getopt('', ['provider::', 'due']);
 $repository = new \DomainSolutions\Registrar\RegistrarRepository($db, $app->clock);
 $awsCredentials = new \DomainSolutions\Dns\AwsCredentialsRepository($db);
-$pool = new \DomainSolutions\Registrar\RegistrarPool(null, $awsCredentials);
-$service = new \DomainSolutions\Registrar\RegistrarSyncService($repository, $pool, $root);
+$pool = new \DomainSolutions\Registrar\RegistrarPool(null, $awsCredentials, $repository);
+$service = new \DomainSolutions\Registrar\RegistrarSyncService(
+    $repository,
+    $pool,
+    $root,
+    $app->settings,
+    $app->clock
+);
 
 $results = [];
-if (isset($options['provider']) && is_string($options['provider']) && $options['provider'] !== '') {
+if (isset($options['due'])) {
+    $results = $service->syncDue();
+    if ($results === []) {
+        fwrite(STDOUT, "No registrar sync is due.\n");
+        exit(0);
+    }
+} elseif (isset($options['provider']) && is_string($options['provider']) && $options['provider'] !== '') {
     $results[] = $service->sync($options['provider']);
 } else {
     $results = $service->syncAll();

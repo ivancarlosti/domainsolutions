@@ -192,12 +192,14 @@ See [docs/api.md](docs/api.md) for the endpoints, error codes and tool examples.
 ## Scheduled jobs
 
 ```cron
-*/15 * * * * docker exec domainsolutions php /var/www/html/bin/registrars-sync.php
+*/15 * * * * docker exec domainsolutions php /var/www/html/bin/registrars-sync.php --due
 */15 * * * * docker exec domainsolutions php /var/www/html/bin/domain-alerts.php
 15 3 * * *   docker exec domainsolutions php /var/www/html/bin/maintenance.php
 ```
 
-`bin/registrars-sync.php` accepts `--provider=openprovider`.
+`bin/registrars-sync.php` accepts `--provider=openprovider`; `--due` honours
+**Settings > Automatic registrar sync** (for example once a day). Without
+`--due` it forces a full sync immediately.
 `bin/domain-alerts.php` accepts `--dry-run` and `--test=you@example.com`.
 `bin/opensrs-probe.php`, `bin/enom-probe.php` and `bin/openprovider-probe.php`
 diagnose a provider that authenticates but lists no domains: each prints masked

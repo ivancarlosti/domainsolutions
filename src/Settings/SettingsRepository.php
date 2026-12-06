@@ -41,6 +41,8 @@ final class SettingsRepository
             'api_enabled' => '0',
             'api_rate_limit_per_minute' => '120',
             'api_log_retention_days' => '30',
+            'registrar_sync_enabled' => '0',
+            'registrar_sync_interval_hours' => '24',
         ];
     }
 

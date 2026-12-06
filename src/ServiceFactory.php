@@ -21,6 +21,7 @@ use DomainSolutions\Http\HttpClientInterface;
 use DomainSolutions\Registrar\RegistrarPool;
 use DomainSolutions\Registrar\RegistrarRepository;
 use DomainSolutions\Registrar\RegistrarSyncService;
+use DomainSolutions\Registrar\NicBrRegistrar;
 use DomainSolutions\Security\RateLimiter;
 use DomainSolutions\Tools\Toolbox;
 
@@ -31,6 +32,7 @@ final class ServiceFactory
     private ?RateLimiter $rateLimiter = null;
     private ?DdnsService $ddns = null;
     private ?RegistrarRepository $registrars = null;
+    private ?RegistrarPool $registrarPool = null;
     private ?RegistrarSyncService $registrarSync = null;
     private ?AlertEngine $alerts = null;
     private ?HttpClientInterface $http = null;
@@ -69,12 +71,33 @@ final class ServiceFactory
         return $this->registrars ??= new RegistrarRepository($this->app->db, $this->app->clock);
     }
 
+    public function registrarPool(): RegistrarPool
+    {
+        return $this->registrarPool ??= new RegistrarPool(
+            null,
+            $this->credentials(),
+            $this->registrars()
+        );
+    }
+
+    public function nicBr(): NicBrRegistrar
+    {
+        $registrar = $this->registrarPool()->get(NicBrRegistrar::PROVIDER);
+        if (!$registrar instanceof NicBrRegistrar) {
+            throw new \RuntimeException('The NIC.BR registrar is not available.');
+        }
+
+        return $registrar;
+    }
+
     public function registrarSync(): RegistrarSyncService
     {
         return $this->registrarSync ??= new RegistrarSyncService(
             $this->registrars(),
-            new RegistrarPool(null, $this->credentials()),
-            $this->app->root
+            $this->registrarPool(),
+            $this->app->root,
+            $this->app->settings,
+            $this->app->clock
         );
     }
 

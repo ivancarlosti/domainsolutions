@@ -449,6 +449,9 @@ thead th {
 tbody td { padding: .62rem .7rem; border-bottom: 1px solid var(--border); vertical-align: top; }
 tbody tr:last-child td { border-bottom: 0; }
 tbody tr:hover { background: color-mix(in srgb, var(--primary-soft) 30%, transparent); }
+tbody tr.row-danger { background: color-mix(in srgb, var(--danger-soft) 70%, transparent); }
+tbody tr.row-danger:hover { background: color-mix(in srgb, var(--danger-soft) 100%, transparent); }
+tbody tr.row-danger td { border-bottom-color: color-mix(in srgb, var(--danger) 25%, var(--border)); }
 th.sortable { cursor: pointer; user-select: none; position: relative; padding-inline-end: 1.4rem; }
 th.sortable::after { content: "↕"; position: absolute; inset-inline-end: .5rem; opacity: .35; font-size: .7rem; }
 th.sortable.asc::after { content: "↑"; opacity: 1; }

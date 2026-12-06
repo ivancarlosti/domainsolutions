@@ -1,19 +1,20 @@
 # Registrars
 
-The registrar pool normalizes domain data from five providers without hiding
-which fields a provider actually returns.
+The registrar pool normalizes domain data from five API providers without hiding
+which fields a provider actually returns. NIC.BR (Registro.br) is supported as a
+manual provider because it has no domain-list API; see below.
 
 ## Capability matrix
 
-| Capability | ENOM | OpenSRS | OpenProvider | 101Domain | AWS Route 53 Domains |
-| --- | --- | --- | --- | --- | --- |
-| Domain list | Yes | Yes | Yes | Yes | Yes |
-| Expiry | Yes | Yes | Yes | Yes | Yes |
-| Auto-renew | Yes | Yes | Yes | Yes | Yes |
-| Transfer lock | - | Yes | Yes | Derived | Yes |
-| Nameservers | - | - | Yes | Yes | - |
-| Status | Derived | Derived | Yes | Yes | Derived |
-| Maturity | stable | stable | stable | beta | stable |
+| Capability | ENOM | OpenSRS | OpenProvider | 101Domain | AWS Route 53 Domains | NIC.BR (manual) |
+| --- | --- | --- | --- | --- | --- | --- |
+| Domain list | Yes | Yes | Yes | Yes | Yes | Manual |
+| Expiry | Yes | Yes | Yes | Yes | Yes | RDAP |
+| Auto-renew | Yes | Yes | Yes | Yes | Yes | - |
+| Transfer lock | - | Yes | Yes | Derived | Yes | - |
+| Nameservers | - | - | Yes | Yes | - | RDAP |
+| Status | Derived | Derived | Yes | Yes | Derived | RDAP |
+| Maturity | stable | stable | stable | beta | stable | manual |
 
 Fields a provider does not expose are shown as `—`. The normalized `status` is:
 
@@ -264,20 +265,44 @@ Policy notes:
 4. OpenSRS only: `php bin/opensrs-probe.php --lookup --check-ip` proves the
    username, signature and IP allow-list before the full sync.
 
+## NIC.BR (Registro.br) manual domains
+
+Registro.br does not publish a domain-list API. On the **Registrars** page, add a
+`.br` domain together with the expected RDAP entity handle that identifies the
+registrant — for example `09082606000198` for `ivancarlos.com.br`, the
+registrant's CNPJ. Punctuation and case are ignored when comparing.
+
+The application queries public RDAP and checks every returned entity handle,
+including nested entities:
+
+* If the handle matches, the domain appears as an owned row and **cannot be
+  removed** from the pool.
+* If the handle does not match (or RDAP no longer has the domain), the row is
+  shown in red with **No longer owned** and a trash button. Use it to remove an
+  entry you do not own.
+* **Verify now** re-checks every manual NIC.BR entry. A transient RDAP failure
+  aborts the verification and keeps the previous state; a 404 or handle mismatch
+  marks that row missing.
+* A manual entry can be re-added with a different handle; the next verification
+  decides whether it stays.
+
 ## Sync semantics
 
 `bin/registrars-sync.php` (or **Sync now**) performs a full list call:
 
 1. Acquire a per-provider file lock and mark the sync running.
-2. Fetch domains with paginated provider calls.
+2. Fetch domains with paginated provider calls. NIC.BR entries are verified
+   against RDAP one by one.
 3. Upsert every domain, updating `last_seen_at` and `last_synced_at`.
-4. Soft-delete (`is_present=0`) domains missing from a **fully successful**
-   response.
+4. Mark (`is_present=0`) domains missing from a **fully successful** response.
+   They stay visible in red with a trash button so the operator can review and
+   remove them; owned domains cannot be deleted.
 5. Record success/error, domain count, missing-expiry count and duration.
 
 A provider returning an empty list after previously returning domains is treated
 as a failure, so a transient API problem cannot wipe the pool. A failed request
-never prunes data.
+never prunes data. NIC.BR is the exception: an RDAP result with no matching
+handles legitimately means the manual entries are no longer owned.
 
 The CLI exits non-zero when a configured provider fails. `--provider=openprovider`
 syncs one provider.
@@ -681,8 +706,13 @@ last error for the UI.
 
 ## Scheduled sync
 
+Configure **Settings > Automatic registrar sync**, then run the due-aware command
+from cron every few minutes:
+
 ```cron
-*/15 * * * * docker exec domainsolutions php /var/www/html/bin/registrars-sync.php
+*/15 * * * * docker exec domainsolutions php /var/www/html/bin/registrars-sync.php --due
 ```
 
-The UI shows last success, last error, provider capability and beta status.
+For example, an interval of `24` syncs at most once a day. Running the command
+without `--due` forces an immediate sync. The UI shows last success, last error,
+provider capability and beta status.

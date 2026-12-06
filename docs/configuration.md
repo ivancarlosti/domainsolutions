@@ -179,6 +179,7 @@ These are stored in the `settings` table and editable in the UI:
 
 * default locale and theme
 * alert enablement, recipients, thresholds and repeat intervals
+* automatic registrar sync enablement and interval
 * SMTP host, port, encryption, credentials, sender
 
 Registrar credentials remain environment-only.
@@ -219,10 +220,14 @@ fails. It does not expose secrets.
 ## Scheduled commands
 
 ```cron
-*/15 * * * * docker exec domainsolutions php /var/www/html/bin/registrars-sync.php
+*/15 * * * * docker exec domainsolutions php /var/www/html/bin/registrars-sync.php --due
 */15 * * * * docker exec domainsolutions php /var/www/html/bin/domain-alerts.php
 15 3 * * *   docker exec domainsolutions php /var/www/html/bin/maintenance.php
 ```
+
+Use `--due` for the registrar job: it consults **Settings > Automatic registrar
+sync** and only syncs providers whose last success is older than the configured
+interval. Without `--due`, the command forces a sync.
 
 `maintenance.php` removes old DDNS logs, stale auth failures, old alert history,
 resolved alert state and absent registrar domains. It never runs on web requests.

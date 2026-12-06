@@ -7,7 +7,6 @@ require __DIR__ . '/auth.php';
 use DomainSolutions\Alert\MailerFactory;
 use DomainSolutions\Auth\Session;
 use DomainSolutions\I18n\Translator;
-use DomainSolutions\Registrar\RegistrarPool;
 use DomainSolutions\Security\Crypto;
 use DomainSolutions\ServiceFactory;
 use DomainSolutions\Theme\Theme;
@@ -28,6 +27,25 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         } else {
             $settings->set('default_locale', $locale);
             $settings->set('default_theme', $theme);
+            $settings->forget();
+            Session::flash('success', $view->t('settings.saved'));
+            header('Location: settings.php', true, 303);
+            exit;
+        }
+    }
+
+    if (isset($_POST['save_registrar_sync'])) {
+        $enabled = isset($_POST['registrar_sync_enabled']) ? '1' : '0';
+        $hours = filter_var(
+            $_POST['registrar_sync_interval_hours'] ?? '',
+            FILTER_VALIDATE_INT,
+            ['options' => ['min_range' => 1, 'max_range' => 720]]
+        );
+        if ($hours === false) {
+            $error = $view->t('settings.registrar_sync_invalid');
+        } else {
+            $settings->set('registrar_sync_enabled', $enabled);
+            $settings->set('registrar_sync_interval_hours', (string) $hours);
             $settings->forget();
             Session::flash('success', $view->t('settings.saved'));
             header('Location: settings.php', true, 303);
@@ -123,7 +141,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 $smtpConfigured = MailerFactory::isConfigured($settings);
 $smtpSecret = $settings->secret('smtp_password');
 $migrationCount = (int) ($app->db->scalar('SELECT COUNT(*) FROM schema_migrations') ?? 0);
-$registrarMeta = (new RegistrarPool(null, $factory->credentials()))->metadata();
+$registrarMeta = $factory->registrarPool()->metadata();
 
 $view->head($view->t('settings.title'), 'app-page');
 $view->nav('settings', $user);
@@ -220,16 +238,41 @@ if (!Crypto::isConfigured()) {
 </section>
 
 
+<section class="card">
+    <div class="card-header"><h2><?= $view->e($view->t('settings.registrar_sync')) ?></h2></div>
+    <form method="post" action="settings.php" class="grid-form">
+        <?= $view->csrfField() ?>
+        <div>
+            <label class="checkbox-row">
+                <input type="checkbox" name="registrar_sync_enabled" value="1" <?= $settings->bool('registrar_sync_enabled', false) ? 'checked' : '' ?>>
+                <?= $view->e($view->t('settings.registrar_sync_enabled')) ?>
+            </label>
+            <p class="field-hint"><?= $view->e($view->t('settings.registrar_sync_help')) ?></p>
+        </div>
+        <div>
+            <label for="registrar_sync_interval_hours"><?= $view->e($view->t('settings.registrar_sync_interval')) ?></label>
+            <input id="registrar_sync_interval_hours" type="number" name="registrar_sync_interval_hours" min="1" max="720" value="<?= $view->e((string) $settings->int('registrar_sync_interval_hours', 24)) ?>" required>
+            <p class="field-hint"><?= $view->e($view->t('settings.registrar_sync_interval_help')) ?></p>
+        </div>
+        <div class="form-actions">
+            <button type="submit" name="save_registrar_sync" value="1" class="btn btn-primary"><?= $view->e($view->t('common.save')) ?></button>
+        </div>
+    </form>
+    <p class="muted small"><?= $view->e($view->t('settings.registrar_sync_cron')) ?></p>
+</section>
+
 <div class="grid-two">
     <section class="card">
         <div class="card-header"><h2><?= $view->e($view->t('settings.registrars')) ?></h2></div>
         <p class="muted small"><?= $view->e($view->t('settings.registrars_help')) ?></p>
         <dl class="detail-list">
             <?php foreach ($registrarMeta as $provider): ?>
+                <?php if (!empty($provider['manual'])) { continue; } ?>
                 <dt><?= $view->e($view->providerName($provider['id'])) ?><?php if ($provider['beta']): ?> <?= $view->badge($view->t('registrars.beta'), 'warning') ?><?php endif; ?></dt>
                 <dd><?= $provider['configured'] ? $view->badge($view->t('registrars.configured'), 'success') : $view->badge($view->t('registrars.not_configured'), 'neutral') ?></dd>
             <?php endforeach; ?>
         </dl>
+        <p class="muted small"><?= $view->e($view->t('settings.registrars_manual_note')) ?></p>
         <p class="muted small mono">ENOM_UID, ENOM_API_TOKEN, OPENSRS_USERNAME, OPENSRS_API_KEY, OPENPROVIDER_USERNAME, OPENPROVIDER_PASSWORD, DOMAIN101_API_TOKEN, AWS_REGISTRAR_ACCESS_KEY_ID, AWS_REGISTRAR_SECRET_ACCESS_KEY, AWS_REGISTRAR_SESSION_TOKEN, AWS_REGISTRAR_USE_DDNS_CREDENTIALS, AWS_REGISTRAR_USE_DEFAULT_CREDENTIALS</p>
     </section>
 

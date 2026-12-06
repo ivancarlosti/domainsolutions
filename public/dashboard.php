@@ -14,7 +14,7 @@ $ddnsCounts = $factory->ddnsRepository()->counts($silentHours);
 $domainCounts = $factory->registrars()->counts();
 $alertCount = $factory->alertRepository()->activeCount();
 $recentLogs = $factory->ddnsRepository()->recentLogs(8);
-$registrarMeta = (new \DomainSolutions\Registrar\RegistrarPool(null, $factory->credentials()))->metadata();
+$registrarMeta = $factory->registrarPool()->metadata();
 $configuredRegistrars = array_filter($registrarMeta, static fn (array $m): bool => $m['configured']);
 
 try {
@@ -87,6 +87,7 @@ if (SETUP_TOKEN === ''): ?><?php $view->alert('info', $view->t('dashboard.warnin
                     <div>
                         <strong><?= $view->e($view->providerName($meta['id'])) ?></strong>
                         <?php if ($meta['beta']): ?> <?= $view->badge($view->t('registrars.beta'), 'warning') ?><?php endif; ?>
+                        <?php if (!empty($meta['manual'])): ?> <?= $view->badge($view->t('registrars.manual'), 'info') ?><?php endif; ?>
                         <div class="muted small">
                             <?= $meta['configured'] ? $view->e($view->t('registrars.configured')) : $view->e($view->t('registrars.not_configured')) ?>
                         </div>

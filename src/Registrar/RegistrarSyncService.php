@@ -4,14 +4,19 @@ declare(strict_types=1);
 
 namespace DomainSolutions\Registrar;
 
+use DomainSolutions\Settings\SettingsRepository;
+use DomainSolutions\Support\Clock;
 use DomainSolutions\Support\Logger;
+use Throwable;
 
 final class RegistrarSyncService
 {
     public function __construct(
         private RegistrarRepository $repository,
         private RegistrarPool $pool,
-        private string $root
+        private string $root,
+        private ?SettingsRepository $settings = null,
+        private ?Clock $clock = null
     ) {
     }
 
@@ -45,7 +50,10 @@ final class RegistrarSyncService
             $domains = $registrar->fetchDomains();
             $state = $this->repository->syncState($provider, $account);
             $previousCount = (int) ($state['last_domain_count'] ?? 0);
-            if ($domains === [] && $previousCount > 0) {
+            // NIC.BR is RDAP-verified and may legitimately return no owned
+            // domains, which marks the manual entries as missing instead of
+            // treating the result as a provider failure.
+            if ($domains === [] && $previousCount > 0 && $provider !== NicBrRegistrar::PROVIDER) {
                 throw new RegistrarException('Provider returned no domains; previous data was kept.');
             }
 
@@ -86,6 +94,58 @@ final class RegistrarSyncService
         }
 
         return $results;
+    }
+
+    /**
+     * Providers whose last successful sync is older than the configured
+     * interval. Returns an empty list when automatic sync is disabled.
+     *
+     * @return list<string>
+     */
+    public function dueProviders(): array
+    {
+        if ($this->settings === null || !$this->settings->bool('registrar_sync_enabled', false)) {
+            return [];
+        }
+
+        $hours = max(1, $this->settings->int('registrar_sync_interval_hours', 24));
+        $cutoff = $this->now()->modify('-' . $hours . ' hours');
+        $due = [];
+        foreach ($this->pool->configured() as $provider => $registrar) {
+            $state = $this->repository->syncState($provider, $registrar->account());
+            $lastSuccess = $state['last_success_at'] ?? null;
+            if (!is_string($lastSuccess) || $lastSuccess === '') {
+                $due[] = $provider;
+                continue;
+            }
+            try {
+                if (new \DateTimeImmutable($lastSuccess) <= $cutoff) {
+                    $due[] = $provider;
+                }
+            } catch (Throwable) {
+                $due[] = $provider;
+            }
+        }
+
+        return $due;
+    }
+
+    /**
+     * @return list<SyncResult>
+     */
+    public function syncDue(): array
+    {
+        $results = [];
+        foreach ($this->dueProviders() as $provider) {
+            $results[] = $this->sync($provider);
+        }
+
+        return $results;
+    }
+
+    private function now(): \DateTimeImmutable
+    {
+        return ($this->clock ?? new Clock())->now();
     }
 
     /**

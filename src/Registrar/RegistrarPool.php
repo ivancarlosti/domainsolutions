@@ -6,6 +6,7 @@ namespace DomainSolutions\Registrar;
 
 use DomainSolutions\Dns\AwsCredentialsRepository;
 use DomainSolutions\Http\CurlHttpClient;
+use DomainSolutions\Tools\RdapClient;
 
 final class RegistrarPool
 {
@@ -15,8 +16,11 @@ final class RegistrarPool
     /**
      * @param array<string, RegistrarInterface>|null $registrars
      */
-    public function __construct(?array $registrars = null, ?AwsCredentialsRepository $awsCredentials = null)
-    {
+    public function __construct(
+        ?array $registrars = null,
+        ?AwsCredentialsRepository $awsCredentials = null,
+        ?RegistrarRepository $repository = null
+    ) {
         if ($registrars !== null) {
             $this->registrars = $registrars;
             return;
@@ -30,6 +34,11 @@ final class RegistrarPool
             '101domain' => new Domain101Registrar($http),
             'aws' => new AwsRoute53DomainsRegistrar($http, $awsCredentials),
         ];
+        if ($repository !== null) {
+            // NIC.BR has no list API; entries are added manually and verified
+            // through RDAP.
+            $this->registrars['nicbr'] = new NicBrRegistrar($repository, new RdapClient($http));
+        }
     }
 
     /**
@@ -66,6 +75,7 @@ final class RegistrarPool
                 'account' => $registrar->account(),
                 'configured' => $registrar->configured(),
                 'beta' => $registrar->capabilities()->beta,
+                'manual' => $registrar instanceof NicBrRegistrar,
                 'capabilities' => $registrar->capabilities(),
             ];
         }

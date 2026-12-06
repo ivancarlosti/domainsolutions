@@ -100,9 +100,9 @@ final class RegistrarRepository
      * @param array{provider?: string, status?: string, days?: int, search?: string} $filters
      * @return array{rows: list<array<string, mixed>>, total: int}
      */
-    public function paginate(array $filters, int $page, int $perPage = 50): array
+    public function paginate(array $filters, int $page, int $perPage = 50, bool $includeMissing = false): array
     {
-        $where = ['is_present = 1'];
+        $where = $includeMissing ? [] : ['is_present = 1'];
         $params = [];
         if (!empty($filters['provider'])) {
             $where[] = 'provider = ?';
@@ -123,11 +123,12 @@ final class RegistrarRepository
             $params[] = $cutoff;
         }
 
-        $whereSql = ' WHERE ' . implode(' AND ', $where);
+        $whereSql = $where !== [] ? ' WHERE ' . implode(' AND ', $where) : '';
         $total = (int) ($this->db->scalar('SELECT COUNT(*) FROM registrar_domains' . $whereSql, $params) ?? 0);
         $offset = max(0, ($page - 1) * $perPage);
         $rows = $this->db->fetchAll(
-            'SELECT * FROM registrar_domains' . $whereSql . ' ORDER BY expires_at IS NULL, expires_at ASC, domain ASC LIMIT ? OFFSET ?',
+            'SELECT * FROM registrar_domains' . $whereSql
+            . ' ORDER BY is_present ASC, expires_at IS NULL, expires_at ASC, domain ASC LIMIT ? OFFSET ?',
             [...$params, $perPage, $offset]
         );
 
@@ -146,7 +147,70 @@ final class RegistrarRepository
     }
 
     /**
-     * @return array{total: int, expiring: int, expired: int, providers: int}
+     * @return array<string, mixed>|null
+     */
+    public function findByProviderDomain(string $provider, string $account, string $domain): ?array
+    {
+        return $this->db->fetchOne(
+            'SELECT * FROM registrar_domains WHERE provider = ? AND account = ? AND domain = ?',
+            [$provider, $account, strtolower($domain)]
+        );
+    }
+
+    /**
+     * Manually maintained registries (NIC.BR) store the expected RDAP entity
+     * handle next to the domain. Re-adding a domain only changes the handle;
+     * the next verification decides whether it is present.
+     */
+    public function addManual(string $provider, string $account, string $domain, string $expectedHandle): void
+    {
+        $now = $this->clock->now()->format('Y-m-d H:i:s');
+        $this->db->execute(
+            'INSERT INTO registrar_domains
+                (provider, account, domain, expected_handle, status, is_present, first_seen_at, last_seen_at)
+             VALUES (?, ?, ?, ?, ?, 0, ?, ?)
+             ON DUPLICATE KEY UPDATE
+                is_present = IF(expected_handle = VALUES(expected_handle), is_present, 0),
+                expected_handle = VALUES(expected_handle)',
+            [$provider, $account, strtolower($domain), $expectedHandle, DomainStatus::Unknown->value, $now, $now]
+        );
+    }
+
+    /**
+     * @return list<array<string, mixed>>
+     */
+    public function manualDomains(string $provider, string $account): array
+    {
+        return $this->db->fetchAll(
+            'SELECT * FROM registrar_domains
+             WHERE provider = ? AND account = ? AND expected_handle IS NOT NULL
+             ORDER BY domain ASC',
+            [$provider, $account]
+        );
+    }
+
+    public function countManual(string $provider, string $account): int
+    {
+        return (int) ($this->db->scalar(
+            'SELECT COUNT(*) FROM registrar_domains WHERE provider = ? AND account = ? AND expected_handle IS NOT NULL',
+            [$provider, $account]
+        ) ?? 0);
+    }
+
+    /**
+     * Only rows that are no longer returned by their provider may be deleted.
+     * Present/owned domains must be removed at the registrar first.
+     */
+    public function deleteMissing(int $id): bool
+    {
+        return $this->db->affected(
+            'DELETE FROM registrar_domains WHERE id = ? AND is_present = 0',
+            [$id]
+        ) > 0;
+    }
+
+    /**
+     * @return array{total: int, expiring: int, expired: int, providers: int, missing: int}
      */
     public function counts(int $expiringDays = 30): array
     {
@@ -164,6 +228,7 @@ final class RegistrarRepository
                 [$now->format('Y-m-d H:i:s')]
             ) ?? 0),
             'providers' => (int) ($this->db->scalar('SELECT COUNT(DISTINCT provider) FROM registrar_domains WHERE is_present = 1') ?? 0),
+            'missing' => (int) ($this->db->scalar('SELECT COUNT(*) FROM registrar_domains WHERE is_present = 0') ?? 0),
         ];
     }
 
