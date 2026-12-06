@@ -1,3 +1,10 @@
+# [8.10.0](https://github.com/ivancarlosti/domainsolutions/compare/v8.9.0...v8.10.0) (2026-12-06)
+
+
+### Features
+
+* **security:** add trusted proxy hops and CIDR support for client IP resolution ([e24b899](https://github.com/ivancarlosti/domainsolutions/commit/e24b899e2c433db7bf6d56bc0a14dfc4dadc3db6))
+
 # [8.9.0](https://github.com/ivancarlosti/domainsolutions/compare/v8.8.1...v8.9.0) (2026-12-02)
 
 
