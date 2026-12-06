@@ -20,7 +20,8 @@ Copy `docker/.env.example` to `docker/.env` and keep the real file out of git.
 | `DS_AUTO_MIGRATE` | `true` | Run pending migrations on every application boot |
 | `SESSION_COOKIE_SECURE` | `false` | Force Secure session cookies |
 | `SESSION_IDLE_TIMEOUT` | `7200` | Session idle timeout in seconds |
-| `TRUSTED_PROXIES` | empty | Comma-separated proxy IPs allowed to send forwarded headers |
+| `TRUSTED_PROXIES` | empty | Comma-separated proxy IPs or CIDR ranges allowed to send forwarded headers |
+| `TRUSTED_PROXY_HOPS` | `0` | Trust the last N proxy hops when `TRUSTED_PROXIES` is empty |
 | `LOG_RETENTION_DAYS` | `30` | Default DDNS log retention for maintenance |
 
 Generate `APP_SECRET` once with `openssl rand -hex 32`. Changing it makes
@@ -184,10 +185,30 @@ Registrar credentials remain environment-only.
 
 ## Reverse proxy
 
-Set `TRUSTED_PROXIES` to the proxy addresses that may supply
-`X-Forwarded-For`/`X-Forwarded-Proto`. Set `APP_URL` to the public HTTPS URL and
-`SESSION_COOKIE_SECURE=true`. The image serves port 80 internally; terminate TLS
-at the proxy.
+Choose one way to tell the application which proxies it may trust:
+
+```env
+# Precise: trust these proxy addresses or networks.
+TRUSTED_PROXIES=172.18.0.1
+# or: TRUSTED_PROXIES=172.18.0.0/16
+
+# Simpler when the proxy address is not fixed: trust the last N hops.
+TRUSTED_PROXY_HOPS=1
+```
+
+`TRUSTED_PROXY_HOPS=1` is the usual setting for a single reverse proxy; add one
+for each extra proxy in the chain. `TRUSTED_PROXIES` takes precedence when both
+are set. Hop trust cannot verify the peer address, so use it only when the
+application port is not directly reachable — otherwise a client could forge
+`X-Forwarded-For` and bypass IP allow-lists.
+
+In both modes the forwarding headers are ignored unless trust is configured, and
+`X-Forwarded-For` is read from right to left so trusted hops are skipped and a
+client-supplied value cannot spoof its address. The resolved address is used by
+the API key allow-list, login and DDNS rate limits, and the request log.
+
+Set `APP_URL` to the public HTTPS URL and `SESSION_COOKIE_SECURE=true`. The image
+serves port 80 internally; terminate TLS at the proxy.
 
 ## Health
 

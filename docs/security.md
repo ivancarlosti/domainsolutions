@@ -93,7 +93,11 @@ There are no inline scripts. `app.js` is served from the application origin.
 * Terminate TLS at a trusted proxy.
 * Set `APP_URL` to the public HTTPS URL.
 * Set `SESSION_COOKIE_SECURE=true`.
-* Set `TRUSTED_PROXIES` only to addresses you control.
+* Set `TRUSTED_PROXIES` only to addresses you control. It accepts IPs or CIDR
+  ranges; forwarded headers are ignored from every other peer.
+* `TRUSTED_PROXY_HOPS` is a convenience for proxies without a fixed address.
+  It trusts the last N hops without checking the peer, so only use it when the
+  port is not directly reachable. `TRUSTED_PROXIES` takes precedence.
 * Do not expose MySQL or the container's internal port directly.
 * Keep `APP_DEBUG=false` in production.
 

@@ -86,10 +86,18 @@ chose). Set:
 ```env
 APP_URL=https://domains.example.com
 SESSION_COOKIE_SECURE=true
+# Either list the proxy address or network:
 TRUSTED_PROXIES=172.18.0.1
+# ...or trust the last hop when the proxy address is not fixed:
+# TRUSTED_PROXY_HOPS=1
 ```
 
-Only list proxies you control. They are allowed to supply forwarded headers.
+Only trust proxies you control. `TRUSTED_PROXIES` accepts plain IPs or CIDR
+ranges (for example `172.18.0.0/16` for a Docker network). `TRUSTED_PROXY_HOPS=1`
+is enough for a single proxy and needs no address; add one per extra proxy. Hop
+trust must only be used when the application port is firewalled or otherwise not
+directly reachable. API key allow-lists then evaluate the real client from
+`X-Forwarded-For` instead of the proxy address.
 
 ## Upgrades
 

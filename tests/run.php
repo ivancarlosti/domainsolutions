@@ -41,6 +41,7 @@ use DomainSolutions\Registrar\OpenProviderRegistrar;
 use DomainSolutions\Registrar\OpenSrsEnvelope;
 use DomainSolutions\Registrar\OpenSrsRegistrar;
 use DomainSolutions\Security\Crypto;
+use DomainSolutions\Security\Security;
 use DomainSolutions\Tools\RdapClient;
 use DomainSolutions\Tools\Toolbox;
 use DomainSolutions\Tools\ToolException;
@@ -993,6 +994,89 @@ test('IP allow-lists accept addresses, CIDR ranges and comments', function (): v
     checkSame(['203.0.113.10', '198.51.100.0/24'], IpMatcher::split("203.0.113.10\n\n198.51.100.0/24"));
     checkTrue(IpMatcher::matches('203.0.113.42', '203.0.113.0/24'));
     checkSame(false, IpMatcher::matches('198.51.100.42', '203.0.113.0/24'));
+});
+
+test('client address honours trusted proxies and ignores spoofed forwarding', function (): void {
+    // No trusted proxy: forwarded headers are never believed.
+    checkSame('198.51.100.7', Security::resolveClientIp([
+        'REMOTE_ADDR' => '198.51.100.7',
+        'HTTP_X_FORWARDED_FOR' => '203.0.113.9',
+    ], ''));
+
+    // An exact trusted proxy supplies the client address.
+    checkSame('203.0.113.9', Security::resolveClientIp([
+        'REMOTE_ADDR' => '10.0.0.5',
+        'HTTP_X_FORWARDED_FOR' => '203.0.113.9',
+    ], '10.0.0.5'));
+
+    // CIDR ranges are accepted, which also covers Docker/Kubernetes networks.
+    checkSame('203.0.113.9', Security::resolveClientIp([
+        'REMOTE_ADDR' => '10.0.0.5',
+        'HTTP_X_FORWARDED_FOR' => '203.0.113.9',
+    ], '10.0.0.0/8'));
+
+    // Read right to left: a spoofed leftmost entry is ignored; trusted hops
+    // in the middle are skipped and the real client is returned.
+    checkSame('203.0.113.9', Security::resolveClientIp([
+        'REMOTE_ADDR' => '10.0.0.5',
+        'HTTP_X_FORWARDED_FOR' => '1.2.3.4, 203.0.113.9, 10.0.0.6',
+    ], '10.0.0.0/8'));
+
+    // X-Real-IP is used only when X-Forwarded-For is absent.
+    checkSame('203.0.113.10', Security::resolveClientIp([
+        'REMOTE_ADDR' => '10.0.0.5',
+        'HTTP_X_REAL_IP' => '203.0.113.10',
+    ], '10.0.0.0/8'));
+
+    // A malformed forwarded value falls back to the proxy address.
+    checkSame('10.0.0.5', Security::resolveClientIp([
+        'REMOTE_ADDR' => '10.0.0.5',
+        'HTTP_X_FORWARDED_FOR' => 'not-an-ip',
+    ], '10.0.0.0/8'));
+});
+
+test('trusted proxy hops resolve the client without listing proxy addresses', function (): void {
+    // One proxy: the rightmost X-Forwarded-For entry is the client.
+    checkSame('203.0.113.9', Security::resolveClientIp([
+        'REMOTE_ADDR' => '10.0.0.5',
+        'HTTP_X_FORWARDED_FOR' => '203.0.113.9',
+    ], '', 1));
+
+    // A client-supplied leftmost entry is ignored.
+    checkSame('203.0.113.9', Security::resolveClientIp([
+        'REMOTE_ADDR' => '10.0.0.5',
+        'HTTP_X_FORWARDED_FOR' => '1.2.3.4, 203.0.113.9',
+    ], '', 1));
+
+    // Two proxies: the rightmost entry is the near proxy, the next one is the client.
+    checkSame('203.0.113.9', Security::resolveClientIp([
+        'REMOTE_ADDR' => '10.0.0.6',
+        'HTTP_X_FORWARDED_FOR' => '203.0.113.9, 10.0.0.5',
+    ], '', 2));
+
+    // Too few hops fail closed to the direct peer instead of trusting deeper values.
+    checkSame('10.0.0.5', Security::resolveClientIp([
+        'REMOTE_ADDR' => '10.0.0.5',
+        'HTTP_X_FORWARDED_FOR' => '203.0.113.9',
+    ], '', 2));
+
+    // Hop trust is opt-in.
+    checkSame('10.0.0.5', Security::resolveClientIp([
+        'REMOTE_ADDR' => '10.0.0.5',
+        'HTTP_X_FORWARDED_FOR' => '203.0.113.9',
+    ], '', 0));
+
+    // When TRUSTED_PROXIES is configured it takes precedence over hop trust.
+    checkSame('198.51.100.7', Security::resolveClientIp([
+        'REMOTE_ADDR' => '198.51.100.7',
+        'HTTP_X_FORWARDED_FOR' => '203.0.113.9',
+    ], '203.0.113.0/24', 1));
+
+    // X-Real-IP still works as a fallback in hop mode.
+    checkSame('203.0.113.10', Security::resolveClientIp([
+        'REMOTE_ADDR' => '10.0.0.5',
+        'HTTP_X_REAL_IP' => '203.0.113.10',
+    ], '', 1));
 });
 
 $ssoOutput = [];

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace DomainSolutions\Security;
 
 use DomainSolutions\Auth\AuthConfig;
+use DomainSolutions\Net\IpMatcher;
 
 final class Security
 {
@@ -22,9 +23,8 @@ final class Security
 
         $proto = $_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '';
         if (is_string($proto) && strtolower($proto) === 'https') {
-            $remote = $_SERVER['REMOTE_ADDR'] ?? '';
-            $trusted = array_filter(array_map('trim', explode(',', (string) TRUSTED_PROXIES)));
-            if ($trusted !== [] && in_array($remote, $trusted, true)) {
+            $remote = (string) ($_SERVER['REMOTE_ADDR'] ?? '');
+            if (self::trustsForwardedHeaders($remote, (string) TRUSTED_PROXIES, TRUSTED_PROXY_HOPS)) {
                 return true;
             }
         }
@@ -79,20 +79,87 @@ final class Security
 
     public static function clientIp(): string
     {
-        $remote = $_SERVER['REMOTE_ADDR'] ?? '0.0.0.0';
-        $trusted = array_filter(array_map('trim', explode(',', (string) TRUSTED_PROXIES)));
-        if ($trusted === [] || !in_array($remote, $trusted, true)) {
+        return self::resolveClientIp($_SERVER, (string) TRUSTED_PROXIES, TRUSTED_PROXY_HOPS);
+    }
+
+    /**
+     * Resolve the requesting client from a server array.
+     *
+     * With TRUSTED_PROXIES, forwarded headers are honoured only when the direct
+     * peer is a trusted proxy. With TRUSTED_PROXY_HOPS, the last N forwarding
+     * hops are trusted instead. In both modes X-Forwarded-For is read from right
+     * to left, so a client cannot spoof its address by prepending entries.
+     *
+     * @param array<string, mixed> $server
+     */
+    public static function resolveClientIp(array $server, string $trustedProxies, int $trustedHops = 0): string
+    {
+        $remote = trim((string) ($server['REMOTE_ADDR'] ?? ''));
+        if ($remote === '') {
+            $remote = '0.0.0.0';
+        }
+
+        $trustedProxies = trim($trustedProxies);
+        $useIps = $trustedProxies !== '';
+        $useHops = !$useIps && $trustedHops > 0;
+        if (!$useIps && !$useHops) {
+            return $remote;
+        }
+        if ($useIps && !IpMatcher::matches($remote, $trustedProxies)) {
             return $remote;
         }
 
-        $forwarded = $_SERVER['HTTP_X_FORWARDED_FOR'] ?? '';
-        if (is_string($forwarded) && $forwarded !== '') {
-            $first = trim(explode(',', $forwarded)[0]);
-            if (filter_var($first, FILTER_VALIDATE_IP)) {
-                return $first;
+        $forwarded = $server['HTTP_X_FORWARDED_FOR'] ?? '';
+        if (is_string($forwarded) && trim($forwarded) !== '') {
+            $hops = array_reverse(array_map('trim', explode(',', $forwarded)));
+
+            if ($useIps) {
+                foreach ($hops as $hop) {
+                    $ip = IpMatcher::canonical($hop);
+                    if ($ip === null || IpMatcher::matches($ip, $trustedProxies)) {
+                        continue;
+                    }
+
+                    return $ip;
+                }
+            } else {
+                // The direct peer is the first trusted hop and the rightmost
+                // X-Forwarded-For entry is the second. With N=1 the rightmost
+                // entry is the client; with N=2 it is another proxy and the
+                // next entry is the client. Fail closed when the header has
+                // fewer entries than the configured trust depth.
+                if (count($hops) < $trustedHops) {
+                    return $remote;
+                }
+                $ip = IpMatcher::canonical($hops[$trustedHops - 1]);
+                if ($ip !== null) {
+                    return $ip;
+                }
+
+                return $remote;
             }
         }
 
+        // Some proxies only set X-Real-IP, so use it as a fallback when the
+        // trust depth is unambiguous (a trusted peer or a single hop).
+        $real = $server['HTTP_X_REAL_IP'] ?? '';
+        if (($useIps || $trustedHops === 1)
+            && is_string($real)
+            && ($ip = IpMatcher::canonical(trim($real))) !== null
+        ) {
+            return $ip;
+        }
+
         return $remote;
+    }
+
+    private static function trustsForwardedHeaders(string $remote, string $trustedProxies, int $trustedHops): bool
+    {
+        $trustedProxies = trim($trustedProxies);
+        if ($trustedProxies !== '') {
+            return IpMatcher::matches($remote, $trustedProxies);
+        }
+
+        return $trustedHops > 0;
     }
 }

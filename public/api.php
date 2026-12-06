@@ -29,7 +29,7 @@ foreach ($_SERVER as $key => $value) {
         $headers[strtolower(str_replace('_', '-', substr($key, 5)))] = $value;
     }
 }
-$clientIp = (string) ($_SERVER['REMOTE_ADDR'] ?? '');
+$clientIp = Security::clientIp();
 
 $result = $router->handle($method, $path, $headers, $clientIp);
 

@@ -29,6 +29,12 @@ The allow-list accepts one IPv4/IPv6 address or CIDR range per line; empty means
 that does not match receive `403 ip_not_allowed`. Private ranges are allowed on
 purpose — the API is commonly called from inside the same network.
 
+Behind a reverse proxy, set `TRUSTED_PROXIES` to the proxy address (or its CIDR
+range), or simply `TRUSTED_PROXY_HOPS=1` for a single proxy. The allow-list then
+sees the real client from `X-Forwarded-For` (or `X-Real-IP`), not the proxy's own
+address. Without either setting every request appears to come from the proxy and
+matches or misses the allow-list as a whole.
+
 ### Authentication
 
 Send the secret in either header:

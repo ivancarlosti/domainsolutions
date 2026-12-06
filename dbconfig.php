@@ -101,6 +101,10 @@ define('DS_AUTO_MIGRATE', ds_env_bool('DS_AUTO_MIGRATE', true));
 define('SESSION_COOKIE_SECURE', ds_env_bool('SESSION_COOKIE_SECURE', false));
 define('SESSION_IDLE_TIMEOUT', ds_env_int('SESSION_IDLE_TIMEOUT', 7200));
 define('TRUSTED_PROXIES', (string) ds_env('TRUSTED_PROXIES', ''));
+// Alternative to TRUSTED_PROXIES when the proxy address is not fixed: trust the
+// last N hops of X-Forwarded-For. Only safe when the application cannot be
+// reached directly; TRUSTED_PROXIES takes precedence when both are set.
+define('TRUSTED_PROXY_HOPS', max(0, ds_env_int('TRUSTED_PROXY_HOPS', 0)));
 define('LOG_RETENTION_DAYS', ds_env_int('LOG_RETENTION_DAYS', 30));
 
 define('ENOM_UID', (string) ds_env('ENOM_UID', ''));
