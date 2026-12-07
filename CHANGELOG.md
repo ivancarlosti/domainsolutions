@@ -1,3 +1,10 @@
+# [8.15.0](https://github.com/ivancarlosti/domainsolutions/compare/v8.14.0...v8.15.0) (2026-12-07)
+
+
+### Features
+
+* **registrars:** add background sync queue and live sortable table ([c9d4dc7](https://github.com/ivancarlosti/domainsolutions/commit/c9d4dc711606e3393c80df48e4ff1c17df65b68f))
+
 # [8.14.0](https://github.com/ivancarlosti/domainsolutions/compare/v8.13.1...v8.14.0) (2026-12-07)
 
 
