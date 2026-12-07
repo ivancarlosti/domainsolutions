@@ -1,3 +1,10 @@
+## [8.13.1](https://github.com/ivancarlosti/domainsolutions/compare/v8.13.0...v8.13.1) (2026-12-07)
+
+
+### Bug Fixes
+
+* **registrar:** persist RDAP verification incrementally and handle rate limits ([14ff760](https://github.com/ivancarlosti/domainsolutions/commit/14ff7603d9a48adec9bf83994f26d8bbb57c463a))
+
 # [8.13.0](https://github.com/ivancarlosti/domainsolutions/compare/v8.12.1...v8.13.0) (2026-12-06)
 
 
