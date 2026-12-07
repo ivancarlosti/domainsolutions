@@ -1,3 +1,10 @@
+# [8.14.0](https://github.com/ivancarlosti/domainsolutions/compare/v8.13.1...v8.14.0) (2026-12-07)
+
+
+### Features
+
+* **registrar:** make Registro.br RDAP lookup delay configurable ([81664e9](https://github.com/ivancarlosti/domainsolutions/commit/81664e977d5a88e89e94bc108d3d890b6804334b))
+
 ## [8.13.1](https://github.com/ivancarlosti/domainsolutions/compare/v8.13.0...v8.13.1) (2026-12-07)
 
 
