@@ -21,8 +21,10 @@ final class CurlHttpClient implements HttpClientInterface
                 return $response;
             }
             $retryAfter = (int) ($response->header('retry-after') ?? 0);
-            $delay = $retryAfter > 0 ? min($retryAfter, 5) : min(1 + $attempt, 3);
-            usleep($delay * 250000);
+            // Registro.br and some registrars answer 429 with Retry-After; give
+            // them room to recover instead of hammering the endpoint.
+            $delay = $retryAfter > 0 ? min($retryAfter, 30) : min(2 ** ($attempt + 1), 10);
+            usleep($delay * 1_000_000);
         }
 
         return $response ?? new HttpResponse(0, [], 'Request failed.');

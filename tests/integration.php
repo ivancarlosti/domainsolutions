@@ -232,6 +232,8 @@ check('manual Registro.br entries verify ownership and only missing rows can be 
     if ($elapsed < 2.0) {
         throw new RuntimeException('Expected at least a two-second gap between RDAP lookups, got ' . round($elapsed, 3) . 's.');
     }
+    $one = $repo->findByProviderDomain(NicBrRegistrar::PROVIDER, NicBrRegistrar::ACCOUNT, 'one.com.br');
+    same(1, (int) ($one['is_present'] ?? 0), 'each successful lookup is persisted immediately');
 
     $db->execute('DELETE FROM registrar_domains WHERE provider = ?', [NicBrRegistrar::PROVIDER]);
 });

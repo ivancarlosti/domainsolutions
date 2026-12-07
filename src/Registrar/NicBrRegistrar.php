@@ -55,6 +55,7 @@ final class NicBrRegistrar implements RegistrarInterface
     public function fetchDomains(): array
     {
         $domains = [];
+        $errors = [];
         $firstLookup = true;
         foreach ($this->repository->manualDomains(self::PROVIDER, self::ACCOUNT) as $row) {
             $domain = strtolower(trim((string) ($row['domain'] ?? '')));
@@ -68,13 +69,66 @@ final class NicBrRegistrar implements RegistrarInterface
             }
             $firstLookup = false;
 
-            $verified = $this->verify($domain, $handle);
-            if ($verified !== null) {
-                $domains[] = $verified;
+            try {
+                $verified = $this->verify($domain, $handle);
+                if ($verified !== null) {
+                    // Persist progress as we go: a later transient failure must
+                    // not leave earlier domains looking unverified.
+                    $this->repository->upsert($verified);
+                    $domains[] = $verified;
+                } else {
+                    $this->repository->markMissing(self::PROVIDER, self::ACCOUNT, $domain);
+                }
+            } catch (\Throwable $e) {
+                $errors[$domain] = $e->getMessage();
             }
         }
 
+        if ($errors !== []) {
+            throw new RegistrarException(
+                'RDAP verification failed for ' . implode(', ', array_keys($errors)) . '. ' . reset($errors)
+            );
+        }
+
         return $domains;
+    }
+
+    /**
+     * Verify a freshly added batch and persist each result immediately.
+     *
+     * @param list<string> $domains
+     * @return array<string, array{status: 'owned'|'missing'|'error', error?: string}>
+     */
+    public function verifyMany(array $domains, string $expectedHandle): array
+    {
+        $results = [];
+        $firstLookup = true;
+        foreach ($domains as $domain) {
+            $domain = strtolower(trim((string) $domain));
+            if ($domain === '') {
+                continue;
+            }
+
+            if (!$firstLookup) {
+                usleep(self::LOOKUP_DELAY_US);
+            }
+            $firstLookup = false;
+
+            try {
+                $verified = $this->verify($domain, $expectedHandle);
+                if ($verified !== null) {
+                    $this->repository->upsert($verified);
+                    $results[$domain] = ['status' => 'owned'];
+                } else {
+                    $this->repository->markMissing(self::PROVIDER, self::ACCOUNT, $domain);
+                    $results[$domain] = ['status' => 'missing'];
+                }
+            } catch (\Throwable $e) {
+                $results[$domain] = ['status' => 'error', 'error' => $e->getMessage()];
+            }
+        }
+
+        return $results;
     }
 
     /**
@@ -134,10 +188,21 @@ final class NicBrRegistrar implements RegistrarInterface
             $lookup = $this->rdap->lookup('domain:' . $domain);
         } catch (ToolException $e) {
             // A missing RDAP record means the domain is no longer registered or
-            // has not been delegated. Transient/network failures must abort the
-            // sync instead of marking every manual entry as missing.
-            if (preg_match('/HTTP (404|410)\b/', $e->getMessage()) === 1) {
+            // has not been delegated. Transient/network failures must not be
+            // mistaken for a domain that is no longer owned.
+            $message = $e->getMessage();
+            if (preg_match('/HTTP (404|410)\b/', $message) === 1) {
                 return null;
+            }
+            if (preg_match('/HTTP 429\b/', $message) === 1) {
+                throw new RegistrarException(
+                    'Registro.br RDAP rate limit reached while checking ' . $domain . '. Try again later.'
+                );
+            }
+            if (preg_match('/HTTP (\d{3})\b/', $message, $match) === 1) {
+                throw new RegistrarException(
+                    'Registro.br RDAP returned HTTP ' . $match[1] . ' for ' . $domain . '.'
+                );
             }
             throw new RegistrarException('Registro.br RDAP lookup failed for ' . $domain . '.');
         }

@@ -64,6 +64,8 @@ RUN printf '%s\n' \
   '            fastcgi_param HTTP_X_FORWARDED_FOR $http_x_forwarded_for;' \
   '            fastcgi_param HTTP_X_REAL_IP $http_x_real_ip;' \
   '            fastcgi_index index.php;' \
+  '            fastcgi_read_timeout 600s;' \
+  '            fastcgi_send_timeout 600s;' \
   '            fastcgi_pass 127.0.0.1:9000;' \
   '        }' \
   '    }' \

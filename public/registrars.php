@@ -15,6 +15,12 @@ $pool = $factory->registrarPool();
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     Session::requireCsrf($_POST['csrf'] ?? null);
+    if (isset($_POST['sync_all']) || isset($_POST['sync_provider']) || isset($_POST['add_manual'])) {
+        // RDAP verification is intentionally throttled to one domain every two
+        // seconds, so these actions can legitimately outlive PHP's 30s default.
+        @set_time_limit(0);
+        ignore_user_abort(true);
+    }
     $service = $factory->registrarSync();
 
     if (isset($_POST['sync_all'])) {
@@ -71,24 +77,41 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             }
 
             if ($valid !== []) {
+                $existing = [];
                 foreach ($valid as $domain) {
+                    $existing[$domain] = $repository->findByProviderDomain(
+                        NicBrRegistrar::PROVIDER,
+                        NicBrRegistrar::ACCOUNT,
+                        $domain
+                    ) !== null;
                     $repository->addManual(NicBrRegistrar::PROVIDER, NicBrRegistrar::ACCOUNT, $domain, $handle);
                 }
 
-                $result = $service->sync(NicBrRegistrar::PROVIDER);
-                if (!$result->ok && !$result->skipped) {
-                    Session::flash('error', $view->t('registrars.manual_lookup_failed', [
-                        'domain' => implode(', ', $valid),
-                        'error' => $result->error,
-                    ]));
-                } else {
-                    foreach ($valid as $domain) {
-                        $row = $repository->findByProviderDomain(NicBrRegistrar::PROVIDER, NicBrRegistrar::ACCOUNT, $domain);
-                        if ((int) ($row['is_present'] ?? 0) === 1) {
-                            Session::flash('success', $view->t('registrars.manual_verified', ['domain' => $domain]));
-                        } else {
-                            Session::flash('warning', $view->t('registrars.manual_unverified', ['domain' => $domain]));
+                // Verify only the newly submitted domains. Each result is stored
+                // immediately, so a later error cannot leave earlier domains red.
+                foreach ($factory->nicBr()->verifyMany($valid, $handle) as $domain => $result) {
+                    if ($result['status'] === 'owned') {
+                        Session::flash('success', $view->t('registrars.manual_verified', ['domain' => $domain]));
+                    } elseif ($result['status'] === 'missing') {
+                        Session::flash('warning', $view->t('registrars.manual_unverified', ['domain' => $domain]));
+                    } else {
+                        // A new entry that could not be checked is removed again:
+                        // "No longer owned" must mean an actual RDAP mismatch,
+                        // never a transient rate limit or network failure.
+                        if (!$existing[$domain]) {
+                            $row = $repository->findByProviderDomain(
+                                NicBrRegistrar::PROVIDER,
+                                NicBrRegistrar::ACCOUNT,
+                                $domain
+                            );
+                            if ($row !== null) {
+                                $repository->deleteMissing((int) $row['id']);
+                            }
                         }
+                        Session::flash('error', $view->t('registrars.manual_lookup_failed', [
+                            'domain' => $domain,
+                            'error' => $result['error'] ?? '',
+                        ]));
                     }
                 }
             }

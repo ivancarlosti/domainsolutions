@@ -197,6 +197,15 @@ final class RegistrarRepository
         ) ?? 0);
     }
 
+    public function markMissing(string $provider, string $account, string $domain): void
+    {
+        $this->db->execute(
+            'UPDATE registrar_domains SET is_present = 0, last_synced_at = ?
+             WHERE provider = ? AND account = ? AND domain = ?',
+            [$this->clock->now()->format('Y-m-d H:i:s'), $provider, $account, strtolower($domain)]
+        );
+    }
+
     /**
      * Only rows that are no longer returned by their provider may be deleted.
      * Present/owned domains must be removed at the registrar first.

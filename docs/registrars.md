@@ -282,11 +282,13 @@ seconds to stay below Registro.br's RDAP rate limit:
 * If the handle does not match (or RDAP no longer has the domain), the row is
   shown in red with **No longer owned** and a trash button. Use it to remove an
   entry you do not own.
-* **Verify now** re-checks every manual Registro.br entry. A transient RDAP failure
-  aborts the verification and keeps the previous state; a 404 or handle mismatch
-  marks that row missing.
+* **Verify now** re-checks every manual Registro.br entry. Results are persisted
+  one domain at a time, so a transient failure later in the list does not mark
+  earlier domains missing. A 404 or handle mismatch marks that row missing.
 * A manual entry can be re-added with a different handle; the next verification
-  decides whether it stays.
+  decides whether it stays. Batch verification can take a while because it is
+  intentionally limited to one RDAP request every two seconds; the container is
+  configured to allow long-running administrator syncs.
 
 ## Sync semantics
 
