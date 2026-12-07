@@ -20,16 +20,20 @@ final class NicBrRegistrar implements RegistrarInterface
 {
     public const PROVIDER = 'nicbr';
     public const ACCOUNT = 'default';
+    public const DEFAULT_LOOKUP_DELAY_SECONDS = 5;
 
     /**
-     * Registro.br RDAP is rate-limited; verify one domain every two seconds.
+     * Registro.br RDAP is rate-limited; the delay between lookups defaults to
+     * five seconds and can be changed from Settings.
      */
-    private const LOOKUP_DELAY_US = 2_000_000;
+    private int $lookupDelayUs;
 
     public function __construct(
         private RegistrarRepository $repository,
-        private RdapClient $rdap
+        private RdapClient $rdap,
+        int $lookupDelaySeconds = self::DEFAULT_LOOKUP_DELAY_SECONDS
     ) {
+        $this->lookupDelayUs = max(1, $lookupDelaySeconds) * 1_000_000;
     }
 
     public function id(): string
@@ -65,7 +69,7 @@ final class NicBrRegistrar implements RegistrarInterface
             }
 
             if (!$firstLookup) {
-                usleep(self::LOOKUP_DELAY_US);
+                usleep($this->lookupDelayUs);
             }
             $firstLookup = false;
 
@@ -110,7 +114,7 @@ final class NicBrRegistrar implements RegistrarInterface
             }
 
             if (!$firstLookup) {
-                usleep(self::LOOKUP_DELAY_US);
+                usleep($this->lookupDelayUs);
             }
             $firstLookup = false;
 

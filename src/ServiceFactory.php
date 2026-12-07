@@ -76,7 +76,11 @@ final class ServiceFactory
         return $this->registrarPool ??= new RegistrarPool(
             null,
             $this->credentials(),
-            $this->registrars()
+            $this->registrars(),
+            $this->app->settings->int(
+                'registrar_rdap_delay_seconds',
+                NicBrRegistrar::DEFAULT_LOOKUP_DELAY_SECONDS
+            )
         );
     }
 

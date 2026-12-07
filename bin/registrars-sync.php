@@ -7,7 +7,15 @@ require __DIR__ . '/bootstrap.php';
 $options = getopt('', ['provider::', 'due']);
 $repository = new \DomainSolutions\Registrar\RegistrarRepository($db, $app->clock);
 $awsCredentials = new \DomainSolutions\Dns\AwsCredentialsRepository($db);
-$pool = new \DomainSolutions\Registrar\RegistrarPool(null, $awsCredentials, $repository);
+$pool = new \DomainSolutions\Registrar\RegistrarPool(
+    null,
+    $awsCredentials,
+    $repository,
+    $app->settings->int(
+        'registrar_rdap_delay_seconds',
+        \DomainSolutions\Registrar\NicBrRegistrar::DEFAULT_LOOKUP_DELAY_SECONDS
+    )
+);
 $service = new \DomainSolutions\Registrar\RegistrarSyncService(
     $repository,
     $pool,

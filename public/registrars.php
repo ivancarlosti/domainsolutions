@@ -16,8 +16,8 @@ $pool = $factory->registrarPool();
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     Session::requireCsrf($_POST['csrf'] ?? null);
     if (isset($_POST['sync_all']) || isset($_POST['sync_provider']) || isset($_POST['add_manual'])) {
-        // RDAP verification is intentionally throttled to one domain every two
-        // seconds, so these actions can legitimately outlive PHP's 30s default.
+        // RDAP verification is intentionally throttled (five seconds by default),
+        // so these actions can legitimately outlive PHP's 30s default.
         @set_time_limit(0);
         ignore_user_abort(true);
     }

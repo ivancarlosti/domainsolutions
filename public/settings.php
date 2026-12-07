@@ -41,11 +41,19 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             FILTER_VALIDATE_INT,
             ['options' => ['min_range' => 1, 'max_range' => 720]]
         );
+        $rdapDelay = filter_var(
+            $_POST['registrar_rdap_delay_seconds'] ?? '',
+            FILTER_VALIDATE_INT,
+            ['options' => ['min_range' => 1, 'max_range' => 300]]
+        );
         if ($hours === false) {
             $error = $view->t('settings.registrar_sync_invalid');
+        } elseif ($rdapDelay === false) {
+            $error = $view->t('settings.registrar_rdap_delay_invalid');
         } else {
             $settings->set('registrar_sync_enabled', $enabled);
             $settings->set('registrar_sync_interval_hours', (string) $hours);
+            $settings->set('registrar_rdap_delay_seconds', (string) $rdapDelay);
             $settings->forget();
             Session::flash('success', $view->t('settings.saved'));
             header('Location: settings.php', true, 303);
@@ -253,6 +261,11 @@ if (!Crypto::isConfigured()) {
             <label for="registrar_sync_interval_hours"><?= $view->e($view->t('settings.registrar_sync_interval')) ?></label>
             <input id="registrar_sync_interval_hours" type="number" name="registrar_sync_interval_hours" min="1" max="720" value="<?= $view->e((string) $settings->int('registrar_sync_interval_hours', 24)) ?>" required>
             <p class="field-hint"><?= $view->e($view->t('settings.registrar_sync_interval_help')) ?></p>
+        </div>
+        <div>
+            <label for="registrar_rdap_delay_seconds"><?= $view->e($view->t('settings.registrar_rdap_delay')) ?></label>
+            <input id="registrar_rdap_delay_seconds" type="number" name="registrar_rdap_delay_seconds" min="1" max="300" value="<?= $view->e((string) $settings->int('registrar_rdap_delay_seconds', 5)) ?>" required>
+            <p class="field-hint"><?= $view->e($view->t('settings.registrar_rdap_delay_help')) ?></p>
         </div>
         <div class="form-actions">
             <button type="submit" name="save_registrar_sync" value="1" class="btn btn-primary"><?= $view->e($view->t('common.save')) ?></button>

@@ -180,6 +180,7 @@ These are stored in the `settings` table and editable in the UI:
 * default locale and theme
 * alert enablement, recipients, thresholds and repeat intervals
 * automatic registrar sync enablement and interval
+* delay between Registro.br RDAP lookups
 * SMTP host, port, encryption, credentials, sender
 
 Registrar credentials remain environment-only.

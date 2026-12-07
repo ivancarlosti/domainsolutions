@@ -187,7 +187,8 @@ check('manual Registro.br entries verify ownership and only missing rows can be 
             ['handle' => '12ABC34501DE35', 'roles' => ['registrant']],
         ],
     ]))));
-    $nicbr = new NicBrRegistrar($repo, $rdap);
+    // Use a short delay so the suite does not wait five seconds per lookup.
+    $nicbr = new NicBrRegistrar($repo, $rdap, 2);
 
     $repo->addManual(
         NicBrRegistrar::PROVIDER,
@@ -222,7 +223,7 @@ check('manual Registro.br entries verify ownership and only missing rows can be 
     same(true, $repo->deleteMissing((int) $row['id']));
     same(null, $repo->findByProviderDomain(NicBrRegistrar::PROVIDER, NicBrRegistrar::ACCOUNT, 'exemplo.com.br'));
 
-    // RDAP verification is throttled to one domain every two seconds.
+    // RDAP verification uses the configured delay between domains.
     $repo->addManual(NicBrRegistrar::PROVIDER, NicBrRegistrar::ACCOUNT, 'one.com.br', '12ABC34501DE35');
     $repo->addManual(NicBrRegistrar::PROVIDER, NicBrRegistrar::ACCOUNT, 'two.com.br', '12ABC34501DE35');
     $started = microtime(true);

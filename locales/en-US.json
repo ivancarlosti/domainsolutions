@@ -412,5 +412,8 @@
   "settings.registrar_sync_interval_help": "24 = once a day. Allowed range: 1 to 720 hours.",
   "settings.registrar_sync_invalid": "The sync interval must be between 1 and 720 hours.",
   "settings.registrar_sync_cron": "Run every few minutes from cron: php bin/registrars-sync.php --due (Docker: docker exec domainsolutions php /var/www/html/bin/registrars-sync.php --due).",
-  "settings.registrars_manual_note": "Registro.br has no API: add its domains manually on the Registrars page and verify them through RDAP."
+  "settings.registrars_manual_note": "Registro.br has no API: add its domains manually on the Registrars page and verify them through RDAP.",
+  "settings.registrar_rdap_delay": "Registro.br RDAP delay (seconds)",
+  "settings.registrar_rdap_delay_help": "Delay between manual Registro.br lookups. Default 5 seconds; increase it if Registro.br rate-limits your IP (1-300).",
+  "settings.registrar_rdap_delay_invalid": "The Registro.br RDAP delay must be between 1 and 300 seconds."
 }

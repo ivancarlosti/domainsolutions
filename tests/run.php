@@ -998,6 +998,7 @@ test('IP allow-lists accept addresses, CIDR ranges and comments', function (): v
 });
 
 test('Registro.br manual entries validate domains and match RDAP entity handles', function (): void {
+    checkSame(5, NicBrRegistrar::DEFAULT_LOOKUP_DELAY_SECONDS);
     checkTrue(NicBrRegistrar::isValidDomain('exemplo.com.br'));
     checkTrue(NicBrRegistrar::isValidDomain('example.br'));
     checkSame(false, NicBrRegistrar::isValidDomain('exemplo.com'));

@@ -274,8 +274,9 @@ for example `12.ABC.345/01DE-35` for `exemplo.com.br`, the registrant's CNPJ.
 Dots, dashes, slashes and case are ignored when comparing.
 
 The application queries public RDAP and checks every returned entity handle,
-including nested entities. Verification is throttled to one domain every two
-seconds to stay below Registro.br's RDAP rate limit:
+including nested entities. Verification is throttled to one domain every five
+seconds by default, and the delay can be changed under **Settings > Automatic
+registrar sync**:
 
 * If the handle matches, the domain appears as an owned row and **cannot be
   removed** from the pool.
@@ -287,7 +288,7 @@ seconds to stay below Registro.br's RDAP rate limit:
   earlier domains missing. A 404 or handle mismatch marks that row missing.
 * A manual entry can be re-added with a different handle; the next verification
   decides whether it stays. Batch verification can take a while because it is
-  intentionally limited to one RDAP request every two seconds; the container is
+  intentionally rate-limited (five seconds by default); the container is
   configured to allow long-running administrator syncs.
 
 ## Sync semantics

@@ -43,6 +43,7 @@ final class SettingsRepository
             'api_log_retention_days' => '30',
             'registrar_sync_enabled' => '0',
             'registrar_sync_interval_hours' => '24',
+            'registrar_rdap_delay_seconds' => '5',
         ];
     }
 

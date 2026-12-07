@@ -19,7 +19,8 @@ final class RegistrarPool
     public function __construct(
         ?array $registrars = null,
         ?AwsCredentialsRepository $awsCredentials = null,
-        ?RegistrarRepository $repository = null
+        ?RegistrarRepository $repository = null,
+        int $nicBrLookupDelaySeconds = NicBrRegistrar::DEFAULT_LOOKUP_DELAY_SECONDS
     ) {
         if ($registrars !== null) {
             $this->registrars = $registrars;
@@ -37,7 +38,11 @@ final class RegistrarPool
         if ($repository !== null) {
             // Registro.br has no list API; entries are added manually and verified
             // through RDAP.
-            $this->registrars['nicbr'] = new NicBrRegistrar($repository, new RdapClient($http));
+            $this->registrars['nicbr'] = new NicBrRegistrar(
+                $repository,
+                new RdapClient($http),
+                $nicBrLookupDelaySeconds
+            );
         }
     }
 
