@@ -8,52 +8,62 @@ use DomainSolutions\Auth\Session;
 use DomainSolutions\Registrar\DomainStatus;
 use DomainSolutions\Registrar\NicBrRegistrar;
 use DomainSolutions\ServiceFactory;
+use DomainSolutions\Support\Background;
 
 $factory = new ServiceFactory($app);
 $repository = $factory->registrars();
 $pool = $factory->registrarPool();
+$queue = $factory->registrarSyncQueue();
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     Session::requireCsrf($_POST['csrf'] ?? null);
-    if (isset($_POST['sync_all']) || isset($_POST['sync_provider']) || isset($_POST['add_manual'])) {
-        // RDAP verification is intentionally throttled (five seconds by default),
-        // so these actions can legitimately outlive PHP's 30s default.
-        @set_time_limit(0);
-        ignore_user_abort(true);
-    }
-    $service = $factory->registrarSync();
 
-    if (isset($_POST['sync_all'])) {
-        $results = $service->syncAll();
-        $ok = count(array_filter($results, static fn ($r): bool => $r->ok));
-        $failed = count(array_filter($results, static fn ($r): bool => !$r->ok && !$r->skipped));
-        $skipped = count(array_filter($results, static fn ($r): bool => $r->skipped));
-        $type = $failed > 0 ? 'error' : ($ok > 0 ? 'success' : 'info');
-        Session::flash($type, $view->t('registrars.sync_summary', ['ok' => $ok, 'failed' => $failed, 'skipped' => $skipped]));
-        foreach ($results as $result) {
-            if (!$result->ok && !$result->skipped) {
-                Session::flash('error', $result->provider . ': ' . $result->error);
+    if (isset($_POST['sync_all']) || isset($_POST['sync_provider'])) {
+        $wanted = isset($_POST['sync_all'])
+            ? array_keys($pool->configured())
+            : [(string) ($_POST['provider'] ?? '')];
+
+        $queued = 0;
+        $busy = 0;
+        foreach ($wanted as $provider) {
+            $registrar = $pool->get($provider);
+            if ($registrar === null || !$registrar->configured()) {
+                continue;
+            }
+
+            $jobId = $queue->enqueue($provider, $registrar->account(), $user['username'] ?? null);
+            if ($jobId === null) {
+                $busy++;
+            } else {
+                $queued++;
             }
         }
-        header('Location: registrars.php', true, 303);
-        exit;
-    }
 
-    if (isset($_POST['sync_provider'])) {
-        $provider = (string) ($_POST['provider'] ?? '');
-        $result = $service->sync($provider);
-        if ($result->ok) {
-            Session::flash('success', $result->provider . ': ' . $view->t('registrars.sync_ok', ['count' => $result->count]));
-        } elseif (!$result->skipped) {
-            Session::flash('error', $result->provider . ': ' . $result->error);
+        if ($queued > 0) {
+            Session::flash('info', $view->t('registrars.sync_started', ['count' => $queued]));
+        } elseif ($busy > 0) {
+            Session::flash('info', $view->t('registrars.sync_already_running'));
         } else {
-            Session::flash('info', $result->provider . ': ' . $result->error);
+            Session::flash('warning', $view->t('registrars.sync_nothing'));
         }
+
         header('Location: registrars.php', true, 303);
+
+        if ($queued > 0) {
+            // Finish the redirect first; the sync keeps running in this worker.
+            Background::afterResponse(static function () use ($factory): void {
+                $factory->registrarSync()->processQueue();
+            });
+        }
         exit;
     }
 
     if (isset($_POST['add_manual'])) {
+        // RDAP verification is intentionally throttled (five seconds by default),
+        // so this action can legitimately outlive PHP's 30s default.
+        @set_time_limit(0);
+        ignore_user_abort(true);
+
         $rawDomains = $_POST['manual_domains'] ?? $_POST['manual_domain'] ?? '';
         $rawDomains = is_string($rawDomains) ? $rawDomains : '';
         $rawHandle = $_POST['manual_handle'] ?? '';
@@ -138,15 +148,28 @@ $filters = [
     'days' => max(0, (int) ($_GET['days'] ?? 0)),
     'search' => trim((string) ($_GET['search'] ?? '')),
 ];
-$pageNumber = max(1, (int) ($_GET['page'] ?? 1));
-$data = $repository->paginate($filters, $pageNumber, 50, true);
-$pages = max(1, (int) ceil($data['total'] / 50));
+[$sort, $dir] = $repository->normalizeSort(
+    (string) ($_GET['sort'] ?? ''),
+    (string) ($_GET['dir'] ?? 'asc')
+);
+$perPage = 50;
+$data = $repository->paginate($filters, 1, $perPage, true, $sort, $dir);
+$hasMore = count($data['rows']) < $data['total'];
 $counts = $repository->counts();
 $meta = $pool->metadata();
 $hasConfigured = array_filter($meta, static fn (array $m): bool => $m['configured']) !== [];
 $statuses = DomainStatus::cases();
 $now = $app->clock->now();
 $manualOpen = isset($_GET['add']);
+$isDefaultFilter = $filters['provider'] === ''
+    && $filters['status'] === ''
+    && $filters['days'] === 0
+    && $filters['search'] === '';
+
+$queue->recoverStale();
+$syncJobs = $queue->latestByProvider();
+$activeJobs = $queue->activeJobs();
+$syncBanner = $activeJobs !== [] ? $view->registrarSyncBanner($activeJobs, []) : null;
 
 $view->head($view->t('registrars.title'), 'app-page');
 $view->nav('registrars', $user);
@@ -156,7 +179,7 @@ $view->nav('registrars', $user);
 $view->pageHeader(
     $view->t('registrars.title'),
     $view->t('registrars.subtitle'),
-    '<form method="post" action="registrars.php" class="inline-form">' . $view->csrfField()
+    '<form method="post" action="registrars.php" class="inline-form" data-sync-form>' . $view->csrfField()
     . '<button type="submit" name="sync_all" value="1" class="btn btn-primary">' . $view->e($view->t('registrars.sync_all')) . '</button></form>'
 );
 $view->flashes();
@@ -165,12 +188,16 @@ if (!$hasConfigured) {
 }
 ?>
 
+<div id="registrar-sync-status" data-sync-status data-endpoint="registrars_sync_status.php" data-active="<?= $activeJobs !== [] ? '1' : '0' ?>">
+    <div class="alert alert-<?= $view->e($syncBanner['tone'] ?? 'info') ?>" id="registrar-sync-banner" role="status" <?= $syncBanner === null ? 'hidden' : '' ?>><?= $view->e($syncBanner['text'] ?? '') ?></div>
+</div>
+
 <div class="stats-grid stats-grid-four">
-    <div class="stat-card"><span class="stat-label"><?= $view->e($view->t('registrars.domain_count')) ?></span><strong class="stat-value"><?= $view->e($view->translator()->formatNumber($counts['total'])) ?></strong></div>
-    <div class="stat-card tone-warning"><span class="stat-label"><?= $view->e($view->t('registrars.expiring')) ?></span><strong class="stat-value"><?= $view->e($view->translator()->formatNumber($counts['expiring'])) ?></strong></div>
-    <div class="stat-card tone-danger"><span class="stat-label"><?= $view->e($view->t('registrars.status_expired')) ?></span><strong class="stat-value"><?= $view->e($view->translator()->formatNumber($counts['expired'])) ?></strong></div>
-    <div class="stat-card tone-danger"><span class="stat-label"><?= $view->e($view->t('registrars.missing')) ?></span><strong class="stat-value"><?= $view->e($view->translator()->formatNumber($counts['missing'])) ?></strong></div>
-    <div class="stat-card"><span class="stat-label"><?= $view->e($view->t('registrars.providers')) ?></span><strong class="stat-value"><?= $view->e($view->translator()->formatNumber($counts['providers'])) ?></strong></div>
+    <div class="stat-card"><span class="stat-label"><?= $view->e($view->t('registrars.domain_count')) ?></span><strong class="stat-value" data-count="total"><?= $view->e($view->translator()->formatNumber($counts['total'])) ?></strong></div>
+    <div class="stat-card tone-warning"><span class="stat-label"><?= $view->e($view->t('registrars.expiring')) ?></span><strong class="stat-value" data-count="expiring"><?= $view->e($view->translator()->formatNumber($counts['expiring'])) ?></strong></div>
+    <div class="stat-card tone-danger"><span class="stat-label"><?= $view->e($view->t('registrars.status_expired')) ?></span><strong class="stat-value" data-count="expired"><?= $view->e($view->translator()->formatNumber($counts['expired'])) ?></strong></div>
+    <div class="stat-card tone-danger"><span class="stat-label"><?= $view->e($view->t('registrars.missing')) ?></span><strong class="stat-value" data-count="missing"><?= $view->e($view->translator()->formatNumber($counts['missing'])) ?></strong></div>
+    <div class="stat-card"><span class="stat-label"><?= $view->e($view->t('registrars.providers')) ?></span><strong class="stat-value" data-count="providers"><?= $view->e($view->translator()->formatNumber($counts['providers'])) ?></strong></div>
 </div>
 
 <section class="provider-grid">
@@ -178,6 +205,8 @@ if (!$hasConfigured) {
         <?php
         $state = $repository->syncState($provider['id'], $provider['account']);
         $isManual = !empty($provider['manual']);
+        $job = $syncJobs[$provider['id']] ?? null;
+        $lastError = $state !== null && !empty($state['last_error']) ? mb_substr((string) $state['last_error'], 0, 220) : '';
         ?>
         <article class="card provider-card <?= $provider['configured'] ? '' : 'is-muted' ?>">
             <div class="card-header">
@@ -196,14 +225,16 @@ if (!$hasConfigured) {
             </dl>
             <p class="muted small">
                 <?= $view->e($view->t('registrars.last_sync')) ?>:
-                <?= $state !== null && $state['last_success_at'] !== null ? $view->e($view->formatDate($state['last_success_at'])) : $view->e($view->t('registrars.never_synced')) ?>
+                <span data-last-sync-value="<?= $view->e($provider['id']) ?>"><?= $state !== null && $state['last_success_at'] !== null ? $view->e($view->formatDate($state['last_success_at'])) : $view->e($view->t('registrars.never_synced')) ?></span>
             </p>
-            <?php if ($state !== null && !empty($state['last_error'])): ?>
-                <p class="error-text small"><?= $view->e(mb_substr((string) $state['last_error'], 0, 220)) ?></p>
-            <?php endif; ?>
+            <p class="provider-sync" data-sync-provider="<?= $view->e($provider['id']) ?>" data-sync-state="<?= $view->e((string) ($job['status'] ?? '')) ?>" <?= $job === null ? 'hidden' : '' ?>>
+                <span class="sync-spinner" aria-hidden="true"></span>
+                <span data-sync-label><?= $view->e($view->registrarJobLabel($job)) ?></span>
+            </p>
+            <p class="error-text small" data-sync-error="<?= $view->e($provider['id']) ?>" <?= $lastError === '' ? 'hidden' : '' ?>><?= $view->e($lastError) ?></p>
             <div class="provider-actions">
                 <?php if ($provider['configured']): ?>
-                    <form method="post" action="registrars.php" class="inline-form">
+                    <form method="post" action="registrars.php" class="inline-form" data-sync-form>
                         <?= $view->csrfField() ?>
                         <input type="hidden" name="provider" value="<?= $view->e($provider['id']) ?>">
                         <button type="submit" name="sync_provider" value="1" class="btn btn-sm"><?= $view->e($view->t($isManual ? 'registrars.verify' : 'registrars.sync')) ?></button>
@@ -243,9 +274,9 @@ if (!$hasConfigured) {
 
 <section class="card">
     <div class="card-header">
-        <h2><?= $view->e($view->t('registrars.pool')) ?> <span class="muted">(<?= $view->e($view->translator()->formatNumber($data['total'])) ?>)</span></h2>
+        <h2><?= $view->e($view->t('registrars.pool')) ?> <span class="muted">(<span data-registrar-total><?= $view->e($view->translator()->formatNumber($data['total'])) ?></span>)</span></h2>
     </div>
-    <form method="get" action="registrars.php" class="filter-bar" data-live-filter>
+    <form method="get" action="registrars.php" class="filter-bar" data-live-filter data-registrar-filters>
         <select name="provider" aria-label="<?= $view->e($view->t('registrars.filter_provider')) ?>">
             <option value=""><?= $view->e($view->t('common.all_providers')) ?></option>
             <?php foreach ($meta as $provider): ?>
@@ -265,84 +296,76 @@ if (!$hasConfigured) {
             <?php endforeach; ?>
         </select>
         <input type="search" name="search" value="<?= $view->e($filters['search']) ?>" placeholder="<?= $view->e($view->t('common.search')) ?>" aria-label="<?= $view->e($view->t('common.search')) ?>" autocomplete="off">
-        <a class="btn btn-sm btn-ghost" href="registrars.php"><?= $view->e($view->t('common.reset')) ?></a>
+        <a class="btn btn-sm btn-ghost" href="registrars.php" data-registrar-reset><?= $view->e($view->t('common.reset')) ?></a>
     </form>
 
-    <?php if ($data['rows'] === []): ?>
-        <?php $view->emptyState($view->t('registrars.no_domains'), $view->t('registrars.no_domains_help')); ?>
-    <?php else: ?>
-        <div class="table-responsive">
-            <table id="registrar-table">
-                <thead>
-                    <tr>
-                        <th class="sortable" data-type="string"><?= $view->e($view->t('common.provider')) ?></th>
-                        <th class="sortable" data-type="string"><?= $view->e($view->t('common.domain')) ?></th>
-                        <th><?= $view->e($view->t('common.status')) ?></th>
-                        <th class="sortable" data-type="string"><?= $view->e($view->t('registrars.expires')) ?></th>
-                        <th class="sortable" data-type="number"><?= $view->e($view->t('registrars.days_left')) ?></th>
-                        <th><?= $view->e($view->t('registrars.auto_renew')) ?></th>
-                        <th><?= $view->e($view->t('registrars.locked')) ?></th>
-                        <th><?= $view->e($view->t('registrars.nameservers')) ?></th>
-                        <th class="sortable" data-type="string"><?= $view->e($view->t('registrars.last_seen')) ?></th>
-                        <th><span class="sr-only"><?= $view->e($view->t('registrars.actions')) ?></span></th>
-                    </tr>
-                </thead>
-                <tbody>
-
-                <?php foreach ($data['rows'] as $domain): ?>
+    <div class="table-responsive" id="registrar-table-wrap" <?= $data['rows'] === [] ? 'hidden' : '' ?>>
+        <?php
+        $sortHeader = function (string $key, string $label, string $type = 'string') use ($sort, $dir, $view): void {
+            $active = $sort === $key;
+            echo '<th class="sortable' . ($active ? ' ' . $view->e($dir) : '') . '"'
+                . ' data-sort="' . $view->e($key) . '"'
+                . ' data-type="' . $view->e($type) . '"'
+                . ' aria-sort="' . ($active ? ($dir === 'asc' ? 'ascending' : 'descending') : 'none') . '"'
+                . ' tabindex="0" role="button">'
+                . $view->e($label) . '</th>';
+        };
+        ?>
+        <table id="registrar-table"
+               data-registrar-table
+               data-endpoint="registrars_rows.php"
+               data-per-page="<?= $perPage ?>"
+               data-sort="<?= $view->e($sort) ?>"
+               data-dir="<?= $view->e($dir) ?>"
+               data-has-more="<?= $hasMore ? '1' : '0' ?>"
+               data-total="<?= (int) $data['total'] ?>"
+               data-label-loading="<?= $view->e($view->t('registrars.loading')) ?>"
+               data-label-all="<?= $view->e($view->t('registrars.all_loaded')) ?>"
+               data-label-error="<?= $view->e($view->t('registrars.load_failed')) ?>"
+               data-label-retry="<?= $view->e($view->t('common.retry')) ?>"
+               data-label-empty="<?= $view->e($view->t('registrars.empty_filtered')) ?>"
+               data-label-default="<?= $view->e($view->t('registrars.no_domains')) ?>">
+            <thead>
+                <tr>
                     <?php
-                    $expires = null;
-                    if (!empty($domain['expires_at'])) {
-                        try {
-                            $expires = new DateTimeImmutable((string) $domain['expires_at'], new DateTimeZone('UTC'));
-                        } catch (Throwable) {
-                            $expires = null;
-                        }
-                    }
-                    $daysLeft = $expires !== null ? (int) floor(($expires->getTimestamp() - $now->getTimestamp()) / 86400) : null;
-                    $nameservers = !empty($domain['nameservers']) ? array_filter(explode(',', (string) $domain['nameservers'])) : [];
-                    $isPresent = (int) ($domain['is_present'] ?? 1) === 1;
-                    $isManual = (string) ($domain['provider'] ?? '') === NicBrRegistrar::PROVIDER;
+                    $sortHeader('provider', $view->t('common.provider'));
+                    $sortHeader('domain', $view->t('common.domain'));
                     ?>
-                    <tr class="<?= $isPresent ? '' : 'row-danger' ?>">
-                        <td><?= $view->e($view->providerName((string) $domain['provider'])) ?></td>
-                        <td>
-                            <strong class="mono"><?= $view->e($domain['domain']) ?></strong>
-                            <?php if ($isManual && !empty($domain['expected_handle'])): ?><div class="muted small"><?= $view->e($view->t('registrars.manual_expected', ['handle' => (string) $domain['expected_handle']])) ?></div><?php endif; ?>
-                            <?php if (!empty($domain['provider_status'])): ?><div class="muted small" title="<?= $view->e($domain['registry_statuses'] ?? '') ?>"><?= $view->e(mb_substr((string) $domain['provider_status'], 0, 80)) ?></div><?php endif; ?>
-                        </td>
-                        <td><?= $isPresent ? $view->statusBadge((string) $domain['status']) : $view->badge($view->t('registrars.missing'), 'danger') ?></td>
-                        <td><?= $expires !== null ? $view->e($view->formatDate($expires, false)) : '—' ?></td>
-                        <td>
-                            <?php if ($daysLeft === null): ?>—<?php elseif ($daysLeft < 0): ?><?= $view->badge($view->t('registrars.status_expired'), 'danger') ?><?php else: ?><span class="<?= $daysLeft <= 7 ? 'text-danger' : ($daysLeft <= 30 ? 'text-warning' : '') ?>"><?= $view->e((string) $daysLeft) ?></span><?php endif; ?>
-                        </td>
-                        <td><?= $domain['auto_renew'] === null ? '—' : $view->badge((int) $domain['auto_renew'] === 1 ? $view->t('common.yes') : $view->t('common.no'), (int) $domain['auto_renew'] === 1 ? 'success' : 'warning') ?></td>
-                        <td><?= $domain['locked'] === null ? '—' : $view->badge((int) $domain['locked'] === 1 ? $view->t('common.yes') : $view->t('common.no'), (int) $domain['locked'] === 1 ? 'success' : 'neutral') ?></td>
-                        <td class="small"><?= $nameservers === [] ? '—' : $view->e(implode(', ', array_slice($nameservers, 0, 2)) . (count($nameservers) > 2 ? ' +' . (count($nameservers) - 2) : '')) ?></td>
-                        <td><?= $view->e($view->formatDate($domain['last_seen_at'] ?? null, false)) ?></td>
-                        <td class="text-end">
-                            <?php if (!$isPresent): ?>
-                                <form method="post" action="registrars.php" class="inline-form">
-                                    <?= $view->csrfField() ?>
-                                    <input type="hidden" name="domain_id" value="<?= (int) ($domain['id'] ?? 0) ?>">
-                                    <button type="submit" name="delete_missing" value="1" class="btn btn-sm btn-danger" title="<?= $view->e($view->t('registrars.delete')) ?>" aria-label="<?= $view->e($view->t('registrars.delete')) ?>">
-                                        <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v5"/><path d="M14 11v5"/></svg>
-                                    </button>
-                                </form>
-                            <?php else: ?>
-                                <span class="muted">—</span>
-                            <?php endif; ?>
-                        </td>
-                    </tr>
-                <?php endforeach; ?>
-                </tbody>
-            </table>
-        </div>
-        <?php $view->pagination($pageNumber, $pages, $_GET); ?>
-    <?php endif; ?>
+                    <th><?= $view->e($view->t('common.status')) ?></th>
+                    <?php
+                    $sortHeader('expires', $view->t('registrars.expires'));
+                    $sortHeader('days_left', $view->t('registrars.days_left'), 'number');
+                    $sortHeader('auto_renew', $view->t('registrars.auto_renew'), 'number');
+                    $sortHeader('locked', $view->t('registrars.locked'), 'number');
+                    $sortHeader('nameservers', $view->t('registrars.nameservers'));
+                    $sortHeader('last_seen', $view->t('registrars.last_seen'));
+                    ?>
+                    <th><span class="sr-only"><?= $view->e($view->t('registrars.actions')) ?></span></th>
+                </tr>
+            </thead>
+            <tbody id="registrar-tbody" data-registrar-body>
+                <?php if ($data['rows'] !== []): ?>
+                    <?php $rows = $data['rows']; require $app->root . '/src/View/partials/registrar-rows.php'; ?>
+                <?php endif; ?>
+            </tbody>
+        </table>
+    </div>
+    <div class="empty-state" id="registrar-empty" <?= $data['rows'] !== [] ? 'hidden' : '' ?>>
+        <div class="empty-icon" aria-hidden="true">◇</div>
+        <h2 data-empty-title><?= $view->e($data['total'] === 0 && $isDefaultFilter ? $view->t('registrars.no_domains') : $view->t('registrars.empty_filtered')) ?></h2>
+        <p class="muted" data-empty-help><?= $view->e($data['total'] === 0 && $isDefaultFilter ? $view->t('registrars.no_domains_help') : '') ?></p>
+    </div>
+
+    <div class="table-status" data-registrar-status>
+        <span class="sync-spinner" aria-hidden="true" data-registrar-spinner hidden></span>
+        <span data-registrar-status-text></span>
+        <button type="button" class="btn btn-sm" data-registrar-retry hidden><?= $view->e($view->t('common.retry')) ?></button>
+    </div>
+    <div id="registrar-sentinel" aria-hidden="true"></div>
 </section>
+
+<div id="toast-region" class="toast-region" aria-live="polite" aria-atomic="false"></div>
 
 <p class="muted small"><?= $view->e($view->t('registrars.env_help')) ?></p>
 </main>
 <?php $view->footer(); ?>
-

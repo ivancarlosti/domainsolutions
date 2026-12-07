@@ -16,8 +16,42 @@ final class RegistrarSyncService
         private RegistrarPool $pool,
         private string $root,
         private ?SettingsRepository $settings = null,
-        private ?Clock $clock = null
+        private ?Clock $clock = null,
+        private ?RegistrarSyncQueue $queue = null
     ) {
+    }
+
+    /**
+     * Run every queued job. Each job is claimed atomically so two web workers
+     * cannot run the same provider sync twice.
+     *
+     * @return list<SyncResult>
+     */
+    public function processQueue(): array
+    {
+        if ($this->queue === null) {
+            throw new \RuntimeException('The registrar sync queue is not configured.');
+        }
+
+        $this->queue->recoverStale();
+
+        $results = [];
+        foreach ($this->queue->pendingIds() as $id) {
+            if (!$this->queue->claim($id)) {
+                continue;
+            }
+
+            $job = $this->queue->find($id);
+            if ($job === null) {
+                continue;
+            }
+
+            $result = $this->sync((string) $job['provider']);
+            $this->queue->finish($id, $result);
+            $results[] = $result;
+        }
+
+        return $results;
     }
 
     public function sync(string $provider): SyncResult

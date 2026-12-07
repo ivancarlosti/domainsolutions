@@ -199,7 +199,8 @@ See [docs/api.md](docs/api.md) for the endpoints, error codes and tool examples.
 
 `bin/registrars-sync.php` accepts `--provider=openprovider`; `--due` honours
 **Settings > Automatic registrar sync** (for example once a day). Without
-`--due` it forces a full sync immediately.
+`--due` it forces a full sync immediately. `--queue` drains sync jobs enqueued
+by the web interface in the background.
 `bin/domain-alerts.php` accepts `--dry-run` and `--test=you@example.com`.
 `bin/opensrs-probe.php`, `bin/enom-probe.php` and `bin/openprovider-probe.php`
 diagnose a provider that authenticates but lists no domains: each prints masked

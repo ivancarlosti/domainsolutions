@@ -228,7 +228,9 @@ fails. It does not expose secrets.
 
 Use `--due` for the registrar job: it consults **Settings > Automatic registrar
 sync** and only syncs providers whose last success is older than the configured
-interval. Without `--due`, the command forces a sync.
+interval. Without `--due`, the command forces a sync. `--queue` drains jobs left
+in the background-sync queue, for example after the container was recreated in
+the middle of a web-triggered sync.
 
 `maintenance.php` removes old DDNS logs, stale auth failures, old alert history,
 resolved alert state and absent registrar domains. It never runs on web requests.

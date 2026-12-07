@@ -26,7 +26,9 @@ use DomainSolutions\Registrar\RegistrarDomain;
 use DomainSolutions\Registrar\RegistrarInterface;
 use DomainSolutions\Registrar\RegistrarPool;
 use DomainSolutions\Registrar\RegistrarRepository;
+use DomainSolutions\Registrar\RegistrarSyncQueue;
 use DomainSolutions\Registrar\RegistrarSyncService;
+use DomainSolutions\Registrar\SyncResult;
 use DomainSolutions\Settings\SettingsRepository;
 use DomainSolutions\Tools\RdapClient;
 
@@ -109,6 +111,8 @@ $db = $app->db;
 $db->execute('DELETE FROM alert_state');
 $db->execute('DELETE FROM alert_log');
 $db->execute('DELETE FROM registrar_domains');
+$db->execute('DELETE FROM registrar_sync_jobs');
+$db->execute('DELETE FROM registrar_sync_state');
 $db->execute('DELETE FROM ddns_entries');
 $db->execute('DELETE FROM ddns_auth_failures');
 $db->execute('DELETE FROM aws_credentials');
@@ -120,7 +124,7 @@ check('migrations created the expected schema', function () use ($db): void {
     if ($count < 6) {
         throw new RuntimeException('Expected at least 6 migrations, got ' . $count);
     }
-    foreach (['users', 'ddns_entries', 'registrar_domains', 'settings', 'alert_state', 'alert_log', 'api_keys', 'api_request_log'] as $table) {
+    foreach (['users', 'ddns_entries', 'registrar_domains', 'registrar_sync_jobs', 'settings', 'alert_state', 'alert_log', 'api_keys', 'api_request_log'] as $table) {
         if (!$db->tableExists($table)) {
             throw new RuntimeException('Missing table ' . $table);
         }
@@ -169,6 +173,66 @@ check('registrar repository upserts and soft-deletes', function () use ($app): v
     same(1, $repo->counts()['total']);
     same(1, $repo->paginate([], 1)['total'], 'missing rows stay out of the API/default view');
     same(2, $repo->paginate([], 1, 50, true)['total'], 'the UI can include missing rows');
+});
+
+check('registrar repository sorts server-side and keeps NULLs last', function () use ($app): void {
+    $db = $app->db;
+    $repo = new RegistrarRepository($db, $app->clock);
+    $db->execute('DELETE FROM registrar_domains WHERE provider = ?', ['sorttest']);
+    $now = $app->clock->now();
+
+    $a = new RegistrarDomain('sorttest', 'default', 'a.example', '1', DomainStatus::Active, 'Active', [], null, $now->modify('+10 days'), null, true, false, ['ns1.example']);
+    $b = new RegistrarDomain('sorttest', 'default', 'b.example', '2', DomainStatus::Active, 'Active', [], null, $now->modify('+30 days'), null, false, true, ['ns2.example']);
+    $c = new RegistrarDomain('sorttest', 'default', 'c.example', '3', DomainStatus::Active, 'Active', [], null, null, null, null, null, []);
+    $repo->upsertManyAndPrune('sorttest', 'default', [$a, $b, $c], ['a.example', 'b.example', 'c.example']);
+    $filters = ['provider' => 'sorttest'];
+
+    $order = static fn (array $result): array => array_column($result['rows'], 'domain');
+    same(['a.example', 'b.example', 'c.example'], $order($repo->paginate($filters, 1, 50, false, 'days_left', 'asc')), 'expiry ascending');
+    same(['b.example', 'a.example', 'c.example'], $order($repo->paginate($filters, 1, 50, false, 'days_left', 'desc')), 'expiry descending with NULL last');
+    same(['b.example', 'a.example', 'c.example'], $order($repo->paginate($filters, 1, 50, false, 'auto_renew', 'asc')), 'auto-renew ascending with NULL last');
+    same(['a.example', 'b.example', 'c.example'], $order($repo->paginate($filters, 1, 50, false, 'locked', 'asc')), 'transfer lock ascending with NULL last');
+    same(['b.example', 'a.example', 'c.example'], $order($repo->paginate($filters, 1, 50, false, 'nameservers', 'desc')), 'nameservers descending with NULL last');
+    same('', $repo->normalizeSort('not-a-column', 'desc')[0], 'unknown sort keys are ignored');
+
+    $repo->prune('sorttest', 'default', ['c.example']);
+    same(3, $repo->paginate($filters, 1, 50, true)['total'], 'missing rows remain visible to the UI');
+    $db->execute('DELETE FROM registrar_domains WHERE provider = ?', ['sorttest']);
+});
+
+check('registrar sync queue deduplicates, claims and recovers jobs', function () use ($app): void {
+    $db = $app->db;
+    $queue = new RegistrarSyncQueue($db, $app->clock);
+    $db->execute('DELETE FROM registrar_sync_jobs WHERE provider = ?', ['queuetest']);
+
+    $id = $queue->enqueue('queuetest', 'default', 'integration');
+    if (!is_int($id)) {
+        throw new RuntimeException('enqueue did not return a job id');
+    }
+    same(null, $queue->enqueue('queuetest', 'default', 'integration'), 'an active job is not queued twice');
+    same(1, count(array_filter($queue->pendingIds(), static fn (int $pending): bool => $pending === $id)));
+    same(true, $queue->claim($id));
+    same(false, $queue->claim($id), 'a job can only be claimed once');
+    same(1, count($queue->activeJobs()));
+
+    $queue->finish($id, SyncResult::success('queuetest', 3, 1, 1200));
+    $job = $queue->find($id);
+    same('success', $job['status'] ?? null);
+    same(3, (int) ($job['domain_count'] ?? 0));
+    same(1, \DomainSolutions\Registrar\RegistrarSyncQueue::summarize([$job])['ok']);
+
+    $db->execute(
+        'UPDATE registrar_sync_jobs SET status = ?, started_at = ? WHERE id = ?',
+        ['running', $app->clock->now()->modify('-3 hours')->format('Y-m-d H:i:s'), $id]
+    );
+    $repo = new RegistrarRepository($db, $app->clock);
+    $repo->markRunning('queuetest', 'default');
+    same(true, $repo->isLocked('queuetest', 'default'));
+    same(1, $queue->recoverStale(), 'a stale running job is recovered');
+    same('failed', $queue->find($id)['status'] ?? null);
+    same(false, $repo->isLocked('queuetest', 'default'), 'the stale provider lock is released');
+    $db->execute('DELETE FROM registrar_sync_jobs WHERE provider = ?', ['queuetest']);
+    $db->execute('DELETE FROM registrar_sync_state WHERE provider = ?', ['queuetest']);
 });
 
 check('manual Registro.br entries verify ownership and only missing rows can be deleted', function () use ($app): void {

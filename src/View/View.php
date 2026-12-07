@@ -205,6 +205,85 @@ final class View
         return $this->translator->formatDate($value, $withTime);
     }
 
+    /**
+     * Human-readable duration for a sync job, e.g. "2.4 s".
+     */
+    public function formatDuration(int $milliseconds): string
+    {
+        if ($milliseconds < 1000) {
+            return $milliseconds . ' ms';
+        }
+
+        return number_format($milliseconds / 1000, 1, '.', '') . ' s';
+    }
+
+    public function registrarJobTone(?array $job): string
+    {
+        return match (is_array($job) ? (string) ($job['status'] ?? '') : '') {
+            'pending', 'running' => 'info',
+            'success' => 'success',
+            'failed' => 'error',
+            'skipped' => 'neutral',
+            default => 'neutral',
+        };
+    }
+
+    public function registrarJobLabel(?array $job): string
+    {
+        if (!is_array($job)) {
+            return '';
+        }
+
+        return match ((string) ($job['status'] ?? '')) {
+            'pending' => $this->t('registrars.sync_job_pending'),
+            'running' => $this->t('registrars.sync_job_running'),
+            'success' => $this->t('registrars.sync_job_success', [
+                'count' => (int) ($job['domain_count'] ?? 0),
+                'duration' => $this->formatDuration((int) ($job['duration_ms'] ?? 0)),
+            ]),
+            'failed' => $this->t('registrars.sync_job_failed'),
+            'skipped' => $this->t('registrars.sync_job_skipped'),
+            default => '',
+        };
+    }
+
+    /**
+     * Banner text for the live sync status region.
+     *
+     * @param list<array<string, mixed>> $activeJobs
+     * @param list<array<string, mixed>> $recentJobs
+     * @return array{tone: string, text: string}|null
+     */
+    public function registrarSyncBanner(array $activeJobs, array $recentJobs): ?array
+    {
+        if ($activeJobs !== []) {
+            return [
+                'tone' => 'info',
+                'text' => $this->t('registrars.sync_banner_running', ['count' => count($activeJobs)]),
+            ];
+        }
+
+        $summary = ['ok' => 0, 'failed' => 0, 'skipped' => 0];
+        foreach ($recentJobs as $job) {
+            $status = (string) ($job['status'] ?? '');
+            if ($status === 'success') {
+                $summary['ok']++;
+            } elseif ($status === 'failed') {
+                $summary['failed']++;
+            } elseif ($status === 'skipped') {
+                $summary['skipped']++;
+            }
+        }
+        if ($summary['ok'] + $summary['failed'] + $summary['skipped'] === 0) {
+            return null;
+        }
+
+        return [
+            'tone' => $summary['failed'] > 0 ? 'error' : ($summary['ok'] > 0 ? 'success' : 'info'),
+            'text' => $this->t('registrars.sync_banner_done', $summary),
+        ];
+    }
+
     public function emptyState(string $title, string $message = ''): void
     {
         ?>

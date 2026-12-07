@@ -9,8 +9,38 @@ use DomainSolutions\Support\Clock;
 
 final class RegistrarRepository
 {
+    /**
+     * Columns the UI is allowed to sort by. The key is the public `sort` value,
+     * the value is the SQL column. `days_left` maps to the expiry date.
+     *
+     * @var array<string, string>
+     */
+    private const SORT_COLUMNS = [
+        'provider' => 'provider',
+        'domain' => 'domain',
+        'expires' => 'expires_at',
+        'days_left' => 'expires_at',
+        'auto_renew' => 'auto_renew',
+        'locked' => 'locked',
+        'nameservers' => 'nameservers',
+        'last_seen' => 'last_seen_at',
+    ];
+
     public function __construct(private Database $db, private Clock $clock)
     {
+    }
+
+    /**
+     * @return array{0: string, 1: string} validated [sort, direction]
+     */
+    public function normalizeSort(string $sort, string $dir): array
+    {
+        $sort = strtolower(trim($sort));
+        if (!isset(self::SORT_COLUMNS[$sort])) {
+            return ['', 'asc'];
+        }
+
+        return [$sort, strtolower(trim($dir)) === 'desc' ? 'desc' : 'asc'];
     }
 
     public function upsert(RegistrarDomain $domain): void
@@ -100,8 +130,14 @@ final class RegistrarRepository
      * @param array{provider?: string, status?: string, days?: int, search?: string} $filters
      * @return array{rows: list<array<string, mixed>>, total: int}
      */
-    public function paginate(array $filters, int $page, int $perPage = 50, bool $includeMissing = false): array
-    {
+    public function paginate(
+        array $filters,
+        int $page,
+        int $perPage = 50,
+        bool $includeMissing = false,
+        string $sort = '',
+        string $dir = 'asc'
+    ): array {
         $where = $includeMissing ? [] : ['is_present = 1'];
         $params = [];
         if (!empty($filters['provider'])) {
@@ -125,10 +161,21 @@ final class RegistrarRepository
 
         $whereSql = $where !== [] ? ' WHERE ' . implode(' AND ', $where) : '';
         $total = (int) ($this->db->scalar('SELECT COUNT(*) FROM registrar_domains' . $whereSql, $params) ?? 0);
+
+        [$sort, $dir] = $this->normalizeSort($sort, $dir);
+        if ($sort !== '') {
+            // NULL values always sort last, in both directions.
+            $direction = $dir === 'desc' ? 'DESC' : 'ASC';
+            $order = 'is_present ASC, ' . self::SORT_COLUMNS[$sort] . ' IS NULL ASC, '
+                . self::SORT_COLUMNS[$sort] . ' ' . $direction . ', domain ASC';
+        } else {
+            $order = 'is_present ASC, expires_at IS NULL, expires_at ASC, domain ASC';
+        }
+
         $offset = max(0, ($page - 1) * $perPage);
         $rows = $this->db->fetchAll(
             'SELECT * FROM registrar_domains' . $whereSql
-            . ' ORDER BY is_present ASC, expires_at IS NULL, expires_at ASC, domain ASC LIMIT ? OFFSET ?',
+            . ' ORDER BY ' . $order . ' LIMIT ? OFFSET ?',
             [...$params, $perPage, $offset]
         );
 

@@ -312,6 +312,37 @@ handles legitimately means the manual entries are no longer owned.
 The CLI exits non-zero when a configured provider fails. `--provider=openprovider`
 syncs one provider.
 
+### Background sync and live status
+
+The **Sync now** and **Sync all providers** buttons no longer run the provider
+calls inside the browser request. They enqueue rows in `registrar_sync_jobs` and
+redirect immediately. The same PHP-FPM worker finishes the response first
+(`fastcgi_finish_request`) and then processes the queue, with a per-provider
+file lock and the existing `registrar_sync_state` guard. This keeps slow
+Registro.br RDAP batches (throttled per domain) from holding the page open.
+
+While a job is pending or running, the registrars page polls
+`registrars_sync_status.php` every two seconds. Provider cards, the stat
+counters and a status banner update in place; when the batch finishes a toast
+shows the summary and the first table page reloads. A job left behind by a
+restarted worker is marked failed so it cannot block new syncs. If the container
+is recreated mid-sync, run `php bin/registrars-sync.php --queue` to drain any
+remaining queued rows (cron can run it as a safety net).
+
+### Table loading and sorting
+
+The domain table has no pagination block. The first 50 rows are rendered by PHP
+and further rows load automatically as the page is scrolled (50 at a time,
+rendered by `registrars_rows.php`). Sorting is server-side because only part of
+the table is in the DOM: **Provider**, **Domain**, **Expires**, **Days left**,
+**Auto-renew**, **Transfer lock**, **Nameservers** and **Last seen** are
+sortable, with `NULL` values always last. The active sort is kept in the URL
+(`?sort=locked&dir=desc`) so a refresh preserves it. Filters use the same state
+and reset the list to the first page.
+
+Without JavaScript the first 50 rows are still rendered and usable; only the
+automatic loading, header sorting and live sync status require it.
+
 ## Provider notes
 
 * **ENOM** - `GetDomains` is requested as XML via POST with `uid` and `pw`, where

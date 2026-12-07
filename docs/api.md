@@ -183,6 +183,6 @@ is required and no secrets are included.
 The CLI commands are documented in [configuration.md](configuration.md):
 
 * `bin/migrate.php`
-* `bin/registrars-sync.php [--provider=ID] [--due]`
+* `bin/registrars-sync.php [--provider=ID] [--due] [--queue]`
 * `bin/domain-alerts.php [--dry-run] [--test=EMAIL]`
 * `bin/maintenance.php [--days=N]`

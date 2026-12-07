@@ -20,6 +20,7 @@ use DomainSolutions\Http\CurlHttpClient;
 use DomainSolutions\Http\HttpClientInterface;
 use DomainSolutions\Registrar\RegistrarPool;
 use DomainSolutions\Registrar\RegistrarRepository;
+use DomainSolutions\Registrar\RegistrarSyncQueue;
 use DomainSolutions\Registrar\RegistrarSyncService;
 use DomainSolutions\Registrar\NicBrRegistrar;
 use DomainSolutions\Security\RateLimiter;
@@ -33,6 +34,7 @@ final class ServiceFactory
     private ?DdnsService $ddns = null;
     private ?RegistrarRepository $registrars = null;
     private ?RegistrarPool $registrarPool = null;
+    private ?RegistrarSyncQueue $registrarSyncQueue = null;
     private ?RegistrarSyncService $registrarSync = null;
     private ?AlertEngine $alerts = null;
     private ?HttpClientInterface $http = null;
@@ -101,7 +103,17 @@ final class ServiceFactory
             $this->registrarPool(),
             $this->app->root,
             $this->app->settings,
-            $this->app->clock
+            $this->app->clock,
+            $this->registrarSyncQueue()
+        );
+    }
+
+    public function registrarSyncQueue(): RegistrarSyncQueue
+    {
+        return $this->registrarSyncQueue ??= new RegistrarSyncQueue(
+            $this->app->db,
+            $this->app->clock,
+            $this->app->root
         );
     }
 
