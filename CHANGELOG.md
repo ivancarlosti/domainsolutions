@@ -1,3 +1,11 @@
+# [8.16.0](https://github.com/ivancarlosti/domainsolutions/compare/v8.15.0...v8.16.0) (2026-12-14)
+
+
+### Features
+
+* **rdap:** add concurrency protection and response caching ([d41e330](https://github.com/ivancarlosti/domainsolutions/commit/d41e330e81e06df34aa6aee3c403fd647c5e97dc))
+* **tools:** add IPv6 family selection, DNSSEC and DNS status detail ([2af0d24](https://github.com/ivancarlosti/domainsolutions/commit/2af0d24782fd38c361ee17dc9ada49fbf535ef87))
+
 # [8.15.0](https://github.com/ivancarlosti/domainsolutions/compare/v8.14.0...v8.15.0) (2026-12-07)
 
 
