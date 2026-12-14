@@ -78,7 +78,9 @@ final class DelvTool implements ToolInterface
         if ($answer->records === []) {
             $lines[] = ';; no records returned';
         }
-        if (!$answer->authenticated) {
+        if ($answer->authenticated) {
+            $lines[] = ';; fully validated';
+        } else {
             $lines[] = ';; the resolver did not mark this answer as DNSSEC-validated';
         }
 

@@ -8,7 +8,7 @@ use DomainSolutions\Net\IpMatcher;
 
 final class ToolTarget
 {
-    private const DOMAIN = '/^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/';
+    private const DOMAIN = '/^(?=.{1,253}$)(?:[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9_])?\.)+[a-z]{2,63}$/';
 
     public static function domain(string $value): string
     {

@@ -32,8 +32,11 @@ page, labels and help texts follow the selected locale.
 | `type` | no | `A` (default), `AAAA`, `CNAME`, `MX`, `NS`, `TXT`, `SOA`, `SRV`, `CAA`, `NAPTR`, `PTR`, `ANY` |
 
 Queries go to the resolver configured in the container `/etc/resolv.conf`
-(`SystemDnsResolver`). The output shows the status (`NOERROR`, `NXDOMAIN`, …),
-the answering server and one line per record.
+(`SystemDnsResolver`). The output shows the status (`NOERROR`, `NXDOMAIN` when
+the name does not exist, `NODATA` when it exists without records of the requested
+type, `SERVFAIL` when the resolver fails), the answering server and one line per
+record. SOA values contain all seven fields: origin, mail address, serial,
+refresh, retry, expire and minimum TTL.
 
 ### `nslookup`
 
@@ -55,7 +58,8 @@ IPv6 works the same way as IPv4.
 DNSSEC validation is delegated to a validating DNS-over-HTTPS resolver
 (`DohDnsResolver`, Cloudflare by default). A record is reported as **protected**
 when the resolver sets the `AD` flag, **insecure** when the zone is unsigned and
-**bogus** when validation failed. The toolbox cannot see the delegation chain
+**bogus** when validation failed. Validated raw output includes the
+`;; fully validated` marker. The toolbox cannot see the delegation chain
 itself; the answer is only as trustworthy as the resolver.
 
 ### `rdap`
@@ -85,8 +89,9 @@ deduplicated and cached per URL for 300 seconds. These limits are editable under
 
 The client asks `whois.iana.org` for the referral, then the registry, then the
 registrar (at most three servers, eight seconds each) and returns the text record
-plus the selected fields (registrar, dates, statuses, nameservers). Response text
-is capped at 64 KB per server.
+plus the selected fields (registrar, dates, statuses, nameservers). The `raw`
+output starts with `;;` summary lines; strip them when parsing the upstream
+record. Response text is capped at 64 KB per server.
 
 ### `nc`
 
@@ -95,12 +100,15 @@ is capped at 64 KB per server.
 | `host` | yes | Hostname or IP address |
 | `port` | yes | 1–65535 |
 | `protocol` | no | `tcp` (default) or `udp` |
+| `family` | no | `any` (default), `ipv4` or `ipv6`; `any` prefers IPv4 when both resolve |
 | `payload` | no | Text sent right after connecting (max 1024 bytes) |
 | `read_bytes` | no | Banner bytes to read, 1–4096 (default 2048) |
 
-TCP reports connect time and any banner the service sends first. UDP has no
-handshake, so a silent result **does not** prove the port is closed; that caveat
-is printed with the result. The default timeout is five seconds.
+Use `family: ipv6` for an IPv6-only probe; an address literal that does not match
+the requested family is rejected before connecting. TCP reports the resolved
+family, remote address, connect time and any banner the service sends first. UDP
+has no handshake, so a silent result **does not** prove the port is closed; that
+caveat is printed with the result. The default timeout is five seconds.
 
 ## Safety and limits
 
@@ -111,8 +119,10 @@ is printed with the result. The default timeout is five seconds.
   reason to open the toolbox.
 * **Targets are validated before any socket opens.** Only lower-case DNS names
   up to 253 characters, IPv4/IPv6 literals, ports in range and the listed record
-  types are accepted; anything else fails with `invalid_target` or
-  `invalid_request` and never reaches the network.
+  types are accepted. DNS names may include underscores in any non-TLD label, so
+  service records such as `_dmarc.example.com`, `_security.example.com` and
+  `invalid._report._dmarc.example.com` work. Anything else fails with
+  `invalid_target` or `invalid_request` and never reaches the network.
 * **Bounded work.** Every network operation has a timeout and a byte cap, so a
   hostile or broken server cannot hang a request or exhaust memory. RDAP also
   uses a cross-process concurrency gate and short bounded queue, so a burst of

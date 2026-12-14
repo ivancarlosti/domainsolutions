@@ -46,7 +46,13 @@ use DomainSolutions\Registrar\OpenSrsEnvelope;
 use DomainSolutions\Registrar\OpenSrsRegistrar;
 use DomainSolutions\Security\Crypto;
 use DomainSolutions\Security\Security;
+use DomainSolutions\Tools\DelvTool;
+use DomainSolutions\Tools\DnsAnswer;
+use DomainSolutions\Tools\DnsRecord;
+use DomainSolutions\Tools\DnsResolverInterface;
+use DomainSolutions\Tools\NetcatClient;
 use DomainSolutions\Tools\RdapClient;
+use DomainSolutions\Tools\SystemDnsResolver;
 use DomainSolutions\Tools\Toolbox;
 use DomainSolutions\Tools\ToolException;
 use DomainSolutions\Tools\ToolResult;
@@ -836,6 +842,10 @@ test('--expect makes a signature comparison fail loudly', function () use ($runP
 
 test('toolbox targets are normalized before any network call', function (): void {
     checkSame('example.com', ToolTarget::domain(' Example.COM. '));
+    checkSame('_dmarc.icc.gg', ToolTarget::domain('_DMARC.icc.gg.'));
+    checkSame('_security.icc.gg', ToolTarget::domain('_security.icc.gg'));
+    checkSame('invalid._report._dmarc.icc.gg', ToolTarget::domain('invalid._report._dmarc.icc.gg'));
+    checkSame('domain:_dmarc.icc.gg', ToolTarget::rdapTarget('_dmarc.icc.gg'));
     checkSame('domain:example.com', ToolTarget::rdapTarget('example.com.'));
     checkSame('ip:203.0.113.10', ToolTarget::rdapTarget('203.0.113.10'));
     checkSame('autnum:64500', ToolTarget::rdapTarget('AS64500'));
@@ -862,7 +872,9 @@ test('toolbox targets are normalized before any network call', function (): void
 
     foreach ([
         static fn () => ToolTarget::domain('not a domain'),
-        static fn () => ToolTarget::domain('bad_host.example'),
+        static fn () => ToolTarget::domain('bad-.example'),
+        static fn () => ToolTarget::domain('bad..example'),
+        static fn () => ToolTarget::domain('example._bad'),
         static fn () => ToolTarget::ip('999.0.0.1'),
         static fn () => ToolTarget::rdapTarget('   '),
         static fn () => ToolTarget::port(0),
@@ -900,10 +912,65 @@ test('toolbox reports unknown tools and turns target errors into results', funct
     $result = $toolbox->run('nc', ['host' => 'example.com', 'port' => 0]);
     checkSame('invalid_request', $result->error['code'] ?? null);
 
+    $result = $toolbox->run('nc', ['host' => 'example.com', 'port' => 80, 'family' => 'ipv5']);
+    checkSame('invalid_request', $result->error['code'] ?? null);
+
+    try {
+        (new NetcatClient())->probe('192.0.2.10', 80, 'tcp', '', 2048, 'ipv6');
+        throw new RuntimeException('an IPv4 literal must not be accepted for the IPv6 family');
+    } catch (ToolException $e) {
+        checkSame('invalid_target', $e->errorCode);
+    }
+
     $failure = ToolResult::failure('whois', 'example.com', 'upstream_error', 'WHOIS timed out.', 42);
     checkSame(false, $failure->ok());
     checkSame(42, $failure->toArray()['duration_ms']);
     checkSame('upstream_error', $failure->toArray()['error']['code'] ?? null);
+});
+
+test('delv marks authenticated answers as fully validated', function (): void {
+    $validated = new class implements DnsResolverInterface {
+        public function query(string $name, string $type): DnsAnswer
+        {
+            return new DnsAnswer([new DnsRecord($name, $type, 300, '192.0.2.1')], true, 0, 'NOERROR', 'cloudflare-dns.com');
+        }
+    };
+    $result = (new DelvTool($validated))->run(['target' => 'example.com', 'type' => 'A']);
+    checkSame(true, $result->summary['dnssec_validated'] ?? null);
+    checkTrue(str_contains($result->raw, ';; fully validated'));
+    checkSame(false, str_contains($result->raw, 'did not mark this answer'));
+
+    $insecure = new class implements DnsResolverInterface {
+        public function query(string $name, string $type): DnsAnswer
+        {
+            return new DnsAnswer([new DnsRecord($name, $type, 300, '192.0.2.1')], false, 0, 'NOERROR', 'cloudflare-dns.com');
+        }
+    };
+    $result = (new DelvTool($insecure))->run(['target' => 'example.com', 'type' => 'A']);
+    checkSame(false, $result->summary['dnssec_validated'] ?? null);
+    checkTrue(str_contains($result->raw, 'did not mark this answer'));
+    checkSame(false, str_contains($result->raw, ';; fully validated'));
+});
+
+test('SOA records include the minimum TTL field', function (): void {
+    $resolver = new SystemDnsResolver();
+    $method = new ReflectionMethod($resolver, 'toRecord');
+    $record = $method->invoke($resolver, [
+        'host' => 'example.com',
+        'type' => 'SOA',
+        'ttl' => 900,
+        'mname' => 'ns1.example.com',
+        'rname' => 'hostmaster.example.com',
+        'serial' => 5,
+        'refresh' => 7200,
+        'retry' => 900,
+        'expire' => 1209600,
+        'minimum-ttl' => 86400,
+    ]);
+    checkSame(
+        'ns1.example.com hostmaster.example.com 5 7200 900 1209600 86400',
+        $record->value
+    );
 });
 
 test('RDAP summary flattens registrar, nameservers and DNSSEC', function (): void {

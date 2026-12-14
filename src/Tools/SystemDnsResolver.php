@@ -46,7 +46,16 @@ final class SystemDnsResolver implements DnsResolverInterface
             }
         }
 
-        return new DnsAnswer($records, false, 0, $records === [] ? 'NODATA' : 'NOERROR', 'system');
+        if ($records !== []) {
+            return new DnsAnswer($records, false, 0, 'NOERROR', 'system');
+        }
+
+        $exists = @checkdnsrr($name, 'ANY');
+        if ($exists) {
+            return new DnsAnswer([], false, 0, 'NODATA', 'system');
+        }
+
+        return new DnsAnswer([], false, 3, 'NXDOMAIN', 'system');
     }
 
     /**
@@ -69,7 +78,7 @@ final class SystemDnsResolver implements DnsResolverInterface
                 self::text($entry, 'refresh'),
                 self::text($entry, 'retry'),
                 self::text($entry, 'expire'),
-                self::text($entry, 'minimum')
+                self::text($entry, isset($entry['minimum-ttl']) ? 'minimum-ttl' : 'minimum')
             )),
             'SRV' => trim(sprintf(
                 '%s %s %s %s',

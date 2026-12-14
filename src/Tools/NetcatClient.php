@@ -20,12 +20,12 @@ final class NetcatClient
     }
 
     /**
-     * @return array{host: string, port: int, protocol: string, remote_ip: string, connect_ms: int, banner: string, bytes: int}
+     * @return array{host: string, port: int, protocol: string, family: string, remote_ip: string, connect_ms: int, banner: string, bytes: int}
      */
-    public function probe(string $host, int $port, string $protocol = 'tcp', string $payload = '', int $readBytes = 2048): array
+    public function probe(string $host, int $port, string $protocol = 'tcp', string $payload = '', int $readBytes = 2048, string $family = 'any'): array
     {
         $protocol = $protocol === 'udp' ? 'udp' : 'tcp';
-        $remote = $this->resolve($host);
+        $remote = $this->resolve($host, $family);
         $limit = min(max(1, $readBytes), $this->maxBytes);
 
         $start = microtime(true);
@@ -54,6 +54,7 @@ final class NetcatClient
             'host' => $host,
             'port' => $port,
             'protocol' => $protocol,
+            'family' => str_contains($remote, ':') ? 'ipv6' : 'ipv4',
             'remote_ip' => $remote,
             'connect_ms' => $connectMs,
             'banner' => $this->sanitize($banner),
@@ -61,9 +62,13 @@ final class NetcatClient
         ];
     }
 
-    private function resolve(string $host): string
+    private function resolve(string $host, string $family): string
     {
         if (filter_var($host, FILTER_VALIDATE_IP) !== false) {
+            $hostFamily = str_contains($host, ':') ? 'ipv6' : 'ipv4';
+            if ($family !== 'any' && $family !== $hostFamily) {
+                throw new ToolException('invalid_target', 'The target address does not match the requested family.');
+            }
             if (ToolTarget::isForbiddenAddress($host)) {
                 throw new ToolException('invalid_target', 'Loopback, link-local and metadata addresses are blocked.');
             }
@@ -71,8 +76,13 @@ final class NetcatClient
             return $host;
         }
 
+        $types = match ($family) {
+            'ipv4' => [DNS_A => 'ip'],
+            'ipv6' => [DNS_AAAA => 'ipv6'],
+            default => [DNS_A => 'ip', DNS_AAAA => 'ipv6'],
+        };
         $ips = [];
-        foreach ([DNS_A => 'ip', DNS_AAAA => 'ipv6'] as $type => $key) {
+        foreach ($types as $type => $key) {
             $records = @dns_get_record($host, $type);
             if (!is_array($records)) {
                 continue;
