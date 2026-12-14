@@ -1,3 +1,10 @@
+# [8.17.0](https://github.com/ivancarlosti/domainsolutions/compare/v8.16.0...v8.17.0) (2026-12-14)
+
+
+### Features
+
+* **docker:** support configurable HTTP port and host networking ([11c04f4](https://github.com/ivancarlosti/domainsolutions/commit/11c04f4caa2410522c718026723a6f333ebfabe2))
+
 # [8.16.0](https://github.com/ivancarlosti/domainsolutions/compare/v8.15.0...v8.16.0) (2026-12-14)
 
 
