@@ -28,6 +28,19 @@ Generate `APP_SECRET` once with `openssl rand -hex 32`. Changing it makes
 previously encrypted secrets unreadable; re-enter the AWS and SMTP secrets after a
 rotation.
 
+## Container networking
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `HTTP_PORT` | `80` | nginx listen port inside the container; with host networking this is the host port itself |
+| `HOST_PORT` | `5666` | published host port in the default bridge-mode `docker-compose.yml` |
+
+`HTTP_PORT` is validated at container startup and must be an integer between 1
+and 65535. The default Compose file enables IPv6 on its network so outbound
+IPv6 probes work when the Docker host has IPv6 connectivity. See
+[Setup](setup.md#ports-ipv6-and-host-networking) for the host-network alternative
+and its database addressing notes.
+
 ## Database
 
 | Variable | Purpose |
@@ -231,7 +244,8 @@ client-supplied value cannot spoof its address. The resolved address is used by
 the API key allow-list, login and DDNS rate limits, and the request log.
 
 Set `APP_URL` to the public HTTPS URL and `SESSION_COOKIE_SECURE=true`. The image
-serves port 80 internally; terminate TLS at the proxy.
+serves port 80 internally by default (`HTTP_PORT` overrides it); terminate TLS at
+the proxy.
 
 ## Health
 

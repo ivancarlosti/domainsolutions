@@ -1,6 +1,7 @@
 .git/
 .github/
-docker/
+docker/*
+!docker/entrypoint.sh
 .dockerignore
 CNAME
 Dockerfile

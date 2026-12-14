@@ -78,6 +78,41 @@ table.
 
 A user cannot delete their own account, and the last account cannot be deleted.
 
+## Ports, IPv6 and host networking
+
+The default `docker-compose.yml` uses a bridge network with IPv6 enabled
+(`enable_ipv6: true`), so the container receives an IPv6 address and can make
+outbound IPv6 connections when the Docker host has IPv6 connectivity. Docker
+must have IPv6 forwarding and `ip6tables` enabled on the host (the default on
+current Docker releases); verify the container path with a Toolbox `nc` probe
+using `family: ipv6` against an IPv6-capable host.
+
+Container port options:
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `HTTP_PORT` | `80` | nginx listen port inside the container |
+| `HOST_PORT` | `5666` | published host port in `docker-compose.yml` |
+
+For example, `HOST_PORT=8080` publishes the default container port `80` on host
+port `8080`.
+
+When port `80` is already occupied or the container must share the host's
+network stack directly, use `docker/docker-compose.host.yml` instead of the
+default Compose file. It runs with `network_mode: host`, so there is no port
+mapping and nginx binds `HTTP_PORT` directly on the host (default `5666`, so the
+default external port stays the same):
+
+```bash
+docker compose -f docker-compose.host.yml up -d
+```
+
+Set `HTTP_PORT` in `.env` to choose another host port in this mode. Host
+networking is Linux-only and shares the host loopback and interfaces; use a
+firewall or bind the reverse proxy appropriately. With a database on the same
+host, set `DB_SERVER=127.0.0.1` (or the host's LAN address) because
+`host.docker.internal` points at the Docker bridge gateway rather than loopback.
+
 ## Reverse proxy
 
 Terminate TLS at nginx/Traefik/Caddy and forward to port `5666` (or the port you

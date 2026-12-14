@@ -105,7 +105,20 @@ Sign in at `/index.php`. Only with `AUTH_METHOD=keycloak` you also open
 sign in.
 
 The default published port is `5666`. Put a reverse proxy in front of it for TLS
-and set `APP_URL` to the public HTTPS URL.
+and set `APP_URL` to the public HTTPS URL. Override `HOST_PORT` to publish a
+different host port. The default Compose network enables IPv6, so toolbox probes
+using `family: ipv6` work whenever the Docker host has IPv6 connectivity.
+
+If port `80` is already in use or the container must use the host network stack
+directly (for example for full IPv6 connectivity), download
+`docker/docker-compose.host.yml` next to `.env` and start it instead:
+
+```bash
+docker compose -f docker-compose.host.yml up -d
+```
+
+In host mode the app listens on the host at `HTTP_PORT` (default `5666`), and
+`DB_SERVER` should normally be `127.0.0.1` for a database on the same host.
 
 ## Security defaults
 

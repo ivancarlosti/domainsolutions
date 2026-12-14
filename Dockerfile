@@ -24,6 +24,11 @@ RUN composer install --no-dev --no-interaction --prefer-dist --optimize-autoload
 # Copy the rest of the application code
 COPY . /var/www/html/
 
+# Entrypoint rewrites the nginx listen port from HTTP_PORT (default 80) so the
+# container can run with network_mode: host on a custom port.
+COPY docker/entrypoint.sh /usr/local/bin/docker-entrypoint.sh
+RUN chmod +x /usr/local/bin/docker-entrypoint.sh
+
 # Create nginx.conf directly in the Docker build
 RUN printf '%s\n' \
   'worker_processes auto;' \
@@ -91,4 +96,5 @@ RUN printf '%s\n' 'expose_php=Off' 'session.use_strict_mode=1' 'session.use_only
 
 EXPOSE 80
 
-CMD php-fpm -D && nginx -g 'daemon off;'
+ENTRYPOINT ["/usr/local/bin/docker-entrypoint.sh"]
+CMD ["sh", "-c", "php-fpm -D && exec nginx -g 'daemon off;'"]
