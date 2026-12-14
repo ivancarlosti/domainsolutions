@@ -31,6 +31,9 @@ use DomainSolutions\Ddns\ApprovedFqdn;
 use DomainSolutions\Http\CurlHttpClient;
 use DomainSolutions\Http\HttpClientInterface;
 use DomainSolutions\Http\HttpResponse;
+use DomainSolutions\Http\RequestBusyException;
+use DomainSolutions\Http\RequestGate;
+use DomainSolutions\Http\ResponseCache;
 use DomainSolutions\I18n\Translator;
 use DomainSolutions\Net\IpMatcher;
 use DomainSolutions\Registrar\AwsRoute53DomainsRegistrar;
@@ -971,6 +974,119 @@ test('RDAP follows only HTTPS redirects and blocks private hops', function (): v
     checkSame('https://rdap.org/domain/example.com', $lookup['url']);
     checkSame('example.com', $lookup['data']['ldhName'] ?? null);
     checkSame(2, count($http->requests));
+});
+
+test('RDAP client bounds concurrency, caches and surfaces backpressure', function (): void {
+    $http = new class implements HttpClientInterface {
+        /** @var list<array<string, mixed>> */
+        public array $options = [];
+
+        public function request(string $method, string $url, array $options = []): HttpResponse
+        {
+            $this->options[] = $options;
+            if (count($this->options) === 1) {
+                return new HttpResponse(302, ['location' => 'https://rdap.example.com/domain/example.com'], '');
+            }
+            return new HttpResponse(200, [], (string) json_encode(['objectClassName' => 'domain', 'ldhName' => 'example.com']));
+        }
+    };
+    $lookup = (new RdapClient($http, 3, 250, 120, 7))->lookup('domain:example.com');
+    checkSame('https://rdap.example.com/domain/example.com', $lookup['url']);
+    checkSame(2, count($http->options));
+    foreach ($http->options as $options) {
+        checkSame(7, $options['timeout']);
+        checkSame(0, $options['retries'], 'RDAP must not sleep through retry backoffs');
+        checkSame(['key' => 'rdap', 'limit' => 3, 'wait_ms' => 250], $options['gate']);
+        checkSame(120, $options['cache']['ttl']);
+        checkSame(250, $options['cache']['wait_ms']);
+    }
+
+    $busy = new class implements HttpClientInterface {
+        public function request(string $method, string $url, array $options = []): HttpResponse
+        {
+            throw new RequestBusyException('busy', 2);
+        }
+    };
+    try {
+        (new RdapClient($busy))->lookup('domain:example.com');
+        throw new RuntimeException('a busy HTTP gate must surface as a ToolException');
+    } catch (ToolException $e) {
+        checkSame('rate_limited', $e->errorCode);
+        checkSame(2, $e->details['retry_after'] ?? null);
+    }
+});
+
+test('request gate limits concurrency, waits and exclusive locks', function (): void {
+    $dir = sys_get_temp_dir() . '/ds-gate-' . bin2hex(random_bytes(4));
+    $gate = new RequestGate($dir);
+
+    $inside = $gate->run('rdap', 1, 0, static function () use ($gate): string {
+        try {
+            $gate->run('rdap', 1, 0, static fn (): string => 'second');
+            return 'second-ran';
+        } catch (RequestBusyException) {
+            return 'busy';
+        }
+    });
+    checkSame('busy', $inside, 'a held slot must reject overflow');
+    checkSame('ok', $gate->run('rdap', 1, 0, static fn (): string => 'ok'), 'the slot is released afterwards');
+
+    $started = microtime(true);
+    $waited = $gate->run('wait-key', 1, 0, static function () use ($gate): string {
+        try {
+            $gate->run('wait-key', 1, 60, static fn (): string => 'second');
+            return 'second-ran';
+        } catch (RequestBusyException) {
+            return 'busy';
+        }
+    });
+    checkSame('busy', $waited);
+    checkTrue(microtime(true) - $started >= 0.04, 'queue wait must be bounded but honoured');
+
+    $secondSlot = $gate->run('two', 2, 0, static function () use ($gate): string {
+        return $gate->run('two', 2, 0, static fn (): string => 'ok');
+    });
+    checkSame('ok', $secondSlot, 'two slots must allow a second caller');
+
+    $locked = $gate->lock('same-target', 0, static function () use ($gate): string {
+        try {
+            $gate->lock('same-target', 0, static fn (): string => 'second');
+            return 'second-ran';
+        } catch (RequestBusyException) {
+            return 'busy';
+        }
+    });
+    checkSame('busy', $locked, 'single-flight lock must reject a duplicate');
+
+    foreach (glob($dir . '/*') ?: [] as $file) {
+        @unlink($file);
+    }
+    @rmdir($dir);
+});
+
+test('response cache stores, expires and rejects corrupt entries', function (): void {
+    $dir = sys_get_temp_dir() . '/ds-cache-' . bin2hex(random_bytes(4));
+    $cache = new ResponseCache($dir);
+    $cache->put('rdap:https://example.test/domain/example.com', new HttpResponse(200, ['content-type' => 'application/rdap+json'], '{"ldhName":"example.com"}'), 60);
+    $hit = $cache->get('rdap:https://example.test/domain/example.com');
+    checkTrue($hit !== null, 'a cached response must be returned');
+    checkSame(200, $hit->status);
+    checkSame('application/rdap+json', $hit->header('content-type'));
+    checkSame('{"ldhName":"example.com"}', $hit->body);
+    checkSame(null, $cache->get('missing'));
+
+    $cache->put('disabled', new HttpResponse(200, [], 'x'), 0);
+    checkSame(null, $cache->get('disabled'), 'TTL 0 must disable caching');
+
+    $cache->put('corrupt', new HttpResponse(200, [], 'x'), 60);
+    foreach (glob($dir . '/*') ?: [] as $file) {
+        file_put_contents($file, 'not-json');
+    }
+    checkSame(null, $cache->get('corrupt'), 'corrupt entries must be ignored');
+    foreach (glob($dir . '/*') ?: [] as $file) {
+        @unlink($file);
+    }
+    @rmdir($dir);
 });
 
 test('API key secrets are random, prefixed and stored as SHA-256', function (): void {

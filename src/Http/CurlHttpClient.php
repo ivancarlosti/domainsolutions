@@ -6,17 +6,78 @@ namespace DomainSolutions\Http;
 
 final class CurlHttpClient implements HttpClientInterface
 {
-    public function __construct(private int $defaultTimeout = 30)
-    {
+    public function __construct(
+        private int $defaultTimeout = 30,
+        private ?RequestGate $gate = null,
+        private ?ResponseCache $cache = null
+    ) {
     }
 
     public function request(string $method, string $url, array $options = []): HttpResponse
+    {
+        $method = strtoupper($method);
+        $gate = $this->gateOptions($options);
+        $cache = $this->cacheOptions($method, $url, $options);
+
+        if ($cache === null) {
+            return $this->send($method, $url, $options, $gate);
+        }
+
+        $cacheKey = $cache['key'];
+        $ttl = $cache['ttl'];
+        if ($ttl <= 0) {
+            return $this->send($method, $url, $options, $gate);
+        }
+
+        $cached = $this->cache()->get($cacheKey);
+        if ($cached !== null) {
+            return $cached;
+        }
+
+        // Single-flight: only one worker fetches a given cache key while the
+        // others wait briefly and then read the shared cache entry.
+        return $this->gate()->lock('cache:' . $cacheKey, $cache['wait_ms'], function () use (
+            $method,
+            $url,
+            $options,
+            $gate,
+            $cacheKey,
+            $ttl
+        ): HttpResponse {
+            $cached = $this->cache()->get($cacheKey);
+            if ($cached !== null) {
+                return $cached;
+            }
+
+            $response = $this->send($method, $url, $options, $gate);
+            if ($this->cacheable($response)) {
+                $this->cache()->put($cacheKey, $response, $ttl);
+            }
+
+            return $response;
+        });
+    }
+
+    /**
+     * @param array<string, mixed> $options
+     * @param array{key: string, limit: int, wait_ms: int}|null $gate
+     */
+    private function send(string $method, string $url, array $options, ?array $gate): HttpResponse
     {
         $retries = max(0, (int) ($options['retries'] ?? 2));
         $response = null;
 
         for ($attempt = 0; $attempt <= $retries; $attempt++) {
-            $response = $this->once($method, $url, $options);
+            if ($gate === null) {
+                $response = $this->once($method, $url, $options);
+            } else {
+                $response = $this->gate()->run(
+                    $gate['key'],
+                    $gate['limit'],
+                    $gate['wait_ms'],
+                    fn (): HttpResponse => $this->once($method, $url, $options)
+                );
+            }
             if (!$this->retryable($response) || $attempt === $retries) {
                 return $response;
             }
@@ -28,6 +89,76 @@ final class CurlHttpClient implements HttpClientInterface
         }
 
         return $response ?? new HttpResponse(0, [], 'Request failed.');
+    }
+
+    /**
+     * @param array<string, mixed> $options
+     * @return array{key: string, limit: int, wait_ms: int}|null
+     */
+    private function gateOptions(array $options): ?array
+    {
+        $spec = $options['gate'] ?? null;
+        if (!is_array($spec) || !isset($spec['key']) || !is_scalar($spec['key'])) {
+            return null;
+        }
+        $key = trim((string) $spec['key']);
+        if ($key === '') {
+            return null;
+        }
+
+        return [
+            'key' => $key,
+            'limit' => max(1, (int) ($spec['limit'] ?? 1)),
+            'wait_ms' => max(0, (int) ($spec['wait_ms'] ?? 0)),
+        ];
+    }
+
+    /**
+     * @param array<string, mixed> $options
+     * @return array{key: string, ttl: int, wait_ms: int}|null
+     */
+    private function cacheOptions(string $method, string $url, array $options): ?array
+    {
+        $spec = $options['cache'] ?? null;
+        if ($method !== 'GET' || !is_array($spec)) {
+            return null;
+        }
+        $ttl = max(0, (int) ($spec['ttl'] ?? 0));
+        $key = isset($spec['key']) && is_scalar($spec['key']) ? trim((string) $spec['key']) : '';
+        if ($key === '') {
+            $key = $method . ' ' . $url;
+        }
+
+        return [
+            'key' => $key,
+            'ttl' => $ttl,
+            'wait_ms' => max(0, (int) ($spec['wait_ms'] ?? 0)),
+        ];
+    }
+
+    private function cacheable(HttpResponse $response): bool
+    {
+        if ($response->status < 200 || $response->status >= 400) {
+            return false;
+        }
+        $cacheControl = strtolower((string) ($response->header('cache-control') ?? ''));
+
+        return !str_contains($cacheControl, 'no-store') && !str_contains($cacheControl, 'private');
+    }
+
+    private function gate(): RequestGate
+    {
+        return $this->gate ??= new RequestGate($this->stateDirectory() . '/gate');
+    }
+
+    private function cache(): ResponseCache
+    {
+        return $this->cache ??= new ResponseCache($this->stateDirectory() . '/cache');
+    }
+
+    private function stateDirectory(): string
+    {
+        return rtrim(dirname(__DIR__, 2), '/') . '/var/http';
     }
 
     /**
@@ -52,11 +183,12 @@ final class CurlHttpClient implements HttpClientInterface
             $headers[] = 'Content-Type: application/x-www-form-urlencoded';
         }
 
+        $timeout = max(1, (int) ($options['timeout'] ?? $this->defaultTimeout));
         curl_setopt_array($ch, [
             CURLOPT_RETURNTRANSFER => true,
             CURLOPT_FOLLOWLOCATION => false,
-            CURLOPT_CONNECTTIMEOUT => min(10, (int) ($options['timeout'] ?? $this->defaultTimeout)),
-            CURLOPT_TIMEOUT => (int) ($options['timeout'] ?? $this->defaultTimeout),
+            CURLOPT_CONNECTTIMEOUT => min(10, max(1, (int) ($options['connect_timeout'] ?? $timeout))),
+            CURLOPT_TIMEOUT => $timeout,
             CURLOPT_CUSTOMREQUEST => strtoupper($method),
             CURLOPT_USERAGENT => 'DomainSolutions/' . APP_VERSION,
             CURLOPT_SSL_VERIFYPEER => true,

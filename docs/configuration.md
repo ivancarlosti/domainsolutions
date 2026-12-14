@@ -181,9 +181,30 @@ These are stored in the `settings` table and editable in the UI:
 * alert enablement, recipients, thresholds and repeat intervals
 * automatic registrar sync enablement and interval
 * delay between Registro.br RDAP lookups
+* RDAP protection: max concurrency (default 2), queue wait (500 ms), cache TTL
+  (300 s) and request timeout (8 s)
 * SMTP host, port, encryption, credentials, sender
 
 Registrar credentials remain environment-only.
+
+## RDAP concurrency and PHP-FPM
+
+The application limits concurrent external RDAP requests across all PHP-FPM
+workers with file-lock slots under `var/http/gate`. A request waits at most the
+configured queue time (500 ms by default) for a slot; if none is free it returns
+`rate_limited` (HTTP 429 with `Retry-After` over the API) so a burst from an
+automation client cannot occupy the whole worker pool. Successful and redirect
+responses are cached per RDAP URL under `var/http/cache`, and identical cache
+misses are single-flighted. RDAP requests use a short timeout (8 s) and do not
+sleep through retry backoffs.
+
+The Docker image also overrides the upstream PHP-FPM pool default of 5 workers:
+`zzz-app.conf` sets `pm.max_children = 20`, `pm.max_requests = 500`,
+`pm.start_servers = 3`, `pm.min_spare_servers = 2` and `pm.max_spare_servers = 6`.
+For a custom deployment or a separate pool (for example a pool named `dns`), set
+at least `pm.max_children = 20` and `pm.max_requests = 500` there as well, while
+keeping a few workers free for the UI, health probe and API. The `var/` directory
+must be writable by the PHP-FPM user.
 
 ## Reverse proxy
 

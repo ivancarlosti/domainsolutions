@@ -302,14 +302,19 @@ final class ApiRouter
 
         if (!$result->ok()) {
             $error = $result->error ?? ['code' => 'tool_failed', 'message' => 'The tool failed.'];
-            $status = in_array($error['code'] ?? '', ['invalid_target', 'invalid_request'], true) ? 400 : 502;
+            $status = match ($error['code'] ?? '') {
+                'invalid_target', 'invalid_request' => 400,
+                'rate_limited' => 429,
+                default => 502,
+            };
+            $headers = $status === 429 ? ['Retry-After' => '1'] : [];
 
             return new ApiResult($status, [
                 'error' => $error,
                 'tool' => $identifier,
                 'target' => $result->target,
                 'duration_ms' => $result->durationMs,
-            ]);
+            ], $headers);
         }
 
         return new ApiResult(200, ['data' => $result->toArray()]);

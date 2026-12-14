@@ -430,5 +430,16 @@
   "settings.registrars_manual_note": "Registro.br has no API: add its domains manually on the Registrars page and verify them through RDAP.",
   "settings.registrar_rdap_delay": "Registro.br RDAP delay (seconds)",
   "settings.registrar_rdap_delay_help": "Delay between manual Registro.br lookups. Default 5 seconds; increase it if Registro.br rate-limits your IP (1-300).",
-  "settings.registrar_rdap_delay_invalid": "The Registro.br RDAP delay must be between 1 and 300 seconds."
+  "settings.registrar_rdap_delay_invalid": "The Registro.br RDAP delay must be between 1 and 300 seconds.",
+  "settings.rdap": "RDAP protection",
+  "settings.rdap_help": "Bounds external RDAP calls across PHP-FPM workers. Extra requests wait briefly and then receive HTTP 429 instead of tying up the server. Successful responses are cached per RDAP URL.",
+  "settings.rdap_max_concurrency": "Maximum concurrent RDAP calls",
+  "settings.rdap_max_concurrency_help": "Applies across the server or container. Default 2. Allowed range: 1 to 10.",
+  "settings.rdap_queue_wait_ms": "Queue wait (milliseconds)",
+  "settings.rdap_queue_wait_ms_help": "How long a request waits for a free RDAP slot before returning busy. Default 500 ms. Allowed range: 0 to 5000.",
+  "settings.rdap_cache_ttl_seconds": "RDAP cache TTL (seconds)",
+  "settings.rdap_cache_ttl_seconds_help": "Successful RDAP responses are reused for this long. 0 disables caching. Default 300.",
+  "settings.rdap_timeout_seconds": "RDAP request timeout (seconds)",
+  "settings.rdap_timeout_seconds_help": "Maximum time for each RDAP HTTP request, including redirect hops. Default 8. Allowed range: 1 to 60.",
+  "settings.rdap_invalid": "Check the RDAP limits: concurrency 1-10, wait 0-5000 ms, cache 0-86400 s and timeout 1-60 s."
 }

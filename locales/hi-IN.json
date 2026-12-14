@@ -430,5 +430,16 @@
     "settings.registrars_manual_note": "Registro.br has no API: add its domains manually on the Registrars page and verify them through RDAP.",
     "settings.registrar_rdap_delay": "Registro.br RDAP delay (seconds)",
     "settings.registrar_rdap_delay_help": "Delay between manual Registro.br lookups. Default 5 seconds; increase it if Registro.br rate-limits your IP (1-300).",
-    "settings.registrar_rdap_delay_invalid": "The Registro.br RDAP delay must be between 1 and 300 seconds."
+    "settings.registrar_rdap_delay_invalid": "The Registro.br RDAP delay must be between 1 and 300 seconds.",
+    "settings.rdap": "RDAP सुरक्षा",
+    "settings.rdap_help": "PHP-FPM workers के बीच बाहरी RDAP कॉल सीमित करता है। अतिरिक्त अनुरोध थोड़ा इंतज़ार करते हैं और सर्वर को व्यस्त रखने के बजाय HTTP 429 पाते हैं। सफल प्रतिक्रियाएँ प्रति RDAP URL कैश होती हैं।",
+    "settings.rdap_max_concurrency": "अधिकतम समवर्ती RDAP कॉल",
+    "settings.rdap_max_concurrency_help": "पूरे सर्वर या कंटेनर पर लागू। डिफ़ॉल्ट 2। अनुमत सीमा: 1 से 10।",
+    "settings.rdap_queue_wait_ms": "क्यू प्रतीक्षा (मिलीसेकंड)",
+    "settings.rdap_queue_wait_ms_help": "व्यस्त लौटने से पहले अनुरोध कितनी देर RDAP स्लॉट का इंतज़ार करता है। डिफ़ॉल्ट 500 ms। अनुमत सीमा: 0 से 5000।",
+    "settings.rdap_cache_ttl_seconds": "RDAP कैश TTL (सेकंड)",
+    "settings.rdap_cache_ttl_seconds_help": "सफल RDAP प्रतिक्रियाएँ इतनी देर पुनः उपयोग होती हैं। 0 कैश बंद करता है। डिफ़ॉल्ट 300।",
+    "settings.rdap_timeout_seconds": "RDAP अनुरोध टाइमआउट (सेकंड)",
+    "settings.rdap_timeout_seconds_help": "प्रत्येक RDAP HTTP अनुरोध का अधिकतम समय, रीडायरेक्ट सहित। डिफ़ॉल्ट 8। अनुमत सीमा: 1 से 60।",
+    "settings.rdap_invalid": "RDAP सीमाएँ जाँचें: समवर्तिता 1-10, प्रतीक्षा 0-5000 ms, कैश 0-86400 s और टाइमआउट 1-60 s।"
 }

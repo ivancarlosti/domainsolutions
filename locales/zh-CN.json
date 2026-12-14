@@ -430,5 +430,16 @@
     "settings.registrars_manual_note": "Registro.br has no API: add its domains manually on the Registrars page and verify them through RDAP.",
     "settings.registrar_rdap_delay": "Registro.br RDAP delay (seconds)",
     "settings.registrar_rdap_delay_help": "Delay between manual Registro.br lookups. Default 5 seconds; increase it if Registro.br rate-limits your IP (1-300).",
-    "settings.registrar_rdap_delay_invalid": "The Registro.br RDAP delay must be between 1 and 300 seconds."
+    "settings.registrar_rdap_delay_invalid": "The Registro.br RDAP delay must be between 1 and 300 seconds.",
+    "settings.rdap": "RDAP 保护",
+    "settings.rdap_help": "限制跨 PHP-FPM 工作进程的外部 RDAP 调用。额外请求会短暂排队，随后收到 HTTP 429，而不是占满服务器。成功的响应会按 RDAP URL 缓存。",
+    "settings.rdap_max_concurrency": "最大并发 RDAP 调用数",
+    "settings.rdap_max_concurrency_help": "应用于整个服务器或容器。默认 2。允许范围：1 到 10。",
+    "settings.rdap_queue_wait_ms": "排队等待（毫秒）",
+    "settings.rdap_queue_wait_ms_help": "请求在返回繁忙前等待空闲 RDAP 槽位的时间。默认 500 毫秒。允许范围：0 到 5000。",
+    "settings.rdap_cache_ttl_seconds": "RDAP 缓存 TTL（秒）",
+    "settings.rdap_cache_ttl_seconds_help": "成功的 RDAP 响应在此时间内可重复使用。0 表示禁用缓存。默认 300。",
+    "settings.rdap_timeout_seconds": "RDAP 请求超时（秒）",
+    "settings.rdap_timeout_seconds_help": "每次 RDAP HTTP 请求的最长时间，包括重定向。默认 8。允许范围：1 到 60。",
+    "settings.rdap_invalid": "请检查 RDAP 限制：并发 1-10，等待 0-5000 毫秒，缓存 0-86400 秒，超时 1-60 秒。"
 }

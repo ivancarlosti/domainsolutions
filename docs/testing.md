@@ -26,8 +26,10 @@ composer test
   (the AWS test uses the SDK `MockHandler`, the others use fixtures)
 * the authentication configuration matrix and the reCAPTCHA verifier
 * toolbox targets (domain/IP/AS normalization and the forbidden-address rules),
-  unknown/invalid tool requests, the RDAP summary flattener and the HTTPS-only
-  redirect policy
+  unknown/invalid tool requests, the RDAP summary flattener, the HTTPS-only
+  redirect policy, RDAP concurrency/cache options and busy-to-429 mapping
+* the cross-process request gate, response cache expiry/corruption handling and
+  RDAP backpressure path
 * API key secret shape (`ds_` + 48 hex, hashed) and `IpMatcher` list validation
   (addresses, CIDR ranges and comments)
 * the existing SSO helper suite

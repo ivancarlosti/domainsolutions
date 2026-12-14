@@ -94,7 +94,13 @@ error and HTTP status:
 | Status | When |
 | --- | --- |
 | 400 | `invalid_target`, `invalid_request` — the input was rejected before any network call |
+| 429 | `rate_limited` — the RDAP concurrency queue is full; retry after `Retry-After` |
 | 502 | `upstream_error` — the DNS, WHOIS, RDAP or TCP endpoint failed |
+
+RDAP tool calls are admission-controlled per server/container: excess calls wait
+briefly and then return HTTP `429` with `Retry-After` instead of tying up
+PHP-FPM workers, and successful RDAP responses are cached for a short TTL. See
+[Settings > RDAP protection](toolbox.md#rdap) for the defaults.
 
 ### Errors
 
@@ -112,7 +118,7 @@ error and HTTP status:
 | 404 | `not_found` / `unknown_tool` | Unknown endpoint, domain, DDNS id or tool |
 | 405 | `method_not_allowed` | The endpoint only accepts GET |
 | 413 | `payload_too_large` | JSON body above 8 KB |
-| 429 | `rate_limited` | Per-key minute limit exceeded |
+| 429 | `rate_limited` | Per-key minute limit exceeded, or RDAP concurrency queue full (`Retry-After` header) |
 | 500 | `internal_error` | Unexpected failure (details go to the PHP error log, never the response) |
 
 ### Request log

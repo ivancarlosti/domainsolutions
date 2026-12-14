@@ -14,7 +14,10 @@ interface HttpClientInterface
      *   json?: array<string, mixed>,
      *   basic?: array{0: string, 1: string},
      *   retries?: int,
-     *   timeout?: int
+     *   timeout?: int,
+     *   connect_timeout?: int,
+     *   gate?: array{key: string, limit?: int, wait_ms?: int},
+     *   cache?: array{key?: string, ttl?: int, wait_ms?: int}
      * } $options
      */
     public function request(string $method, string $url, array $options = []): HttpResponse;

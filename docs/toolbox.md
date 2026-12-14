@@ -69,6 +69,13 @@ only when they stay on HTTPS and do not point at a private address. The result
 is flattened into registrar, nameservers, DNSSEC status, events and notices so it
 can be read or exported without parsing the raw JSON.
 
+External RDAP calls are bounded across the whole PHP-FPM pool. By default at
+most two run at once, a request waits up to 500 ms for a slot and then returns
+`rate_limited` (HTTP 429 over the API) instead of keeping a worker blocked, each
+HTTP request times out after 8 seconds without retrying, and identical calls are
+deduplicated and cached per URL for 300 seconds. These limits are editable under
+**Settings > RDAP protection**.
+
 ### `whois`
 
 | Parameter | Required | Notes |
@@ -107,7 +114,10 @@ is printed with the result. The default timeout is five seconds.
   types are accepted; anything else fails with `invalid_target` or
   `invalid_request` and never reaches the network.
 * **Bounded work.** Every network operation has a timeout and a byte cap, so a
-  hostile or broken server cannot hang a request or exhaust memory.
+  hostile or broken server cannot hang a request or exhaust memory. RDAP also
+  uses a cross-process concurrency gate and short bounded queue, so a burst of
+  slow upstream calls yields `429` backpressure instead of occupying every
+  PHP-FPM worker.
 * **No credentials leave the console.** The toolbox never sends the AWS or
   registrar credentials stored in the database.
 

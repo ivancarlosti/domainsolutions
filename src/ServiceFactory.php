@@ -24,6 +24,7 @@ use DomainSolutions\Registrar\RegistrarSyncQueue;
 use DomainSolutions\Registrar\RegistrarSyncService;
 use DomainSolutions\Registrar\NicBrRegistrar;
 use DomainSolutions\Security\RateLimiter;
+use DomainSolutions\Tools\RdapClient;
 use DomainSolutions\Tools\Toolbox;
 
 final class ServiceFactory
@@ -38,6 +39,7 @@ final class ServiceFactory
     private ?RegistrarSyncService $registrarSync = null;
     private ?AlertEngine $alerts = null;
     private ?HttpClientInterface $http = null;
+    private ?RdapClient $rdap = null;
     private ?Toolbox $toolbox = null;
     private ?ApiKeyRepository $apiKeys = null;
     private ?ApiRateLimiter $apiLimiter = null;
@@ -82,7 +84,9 @@ final class ServiceFactory
             $this->app->settings->int(
                 'registrar_rdap_delay_seconds',
                 NicBrRegistrar::DEFAULT_LOOKUP_DELAY_SECONDS
-            )
+            ),
+            $this->httpClient(),
+            $this->rdapClient()
         );
     }
 
@@ -127,9 +131,20 @@ final class ServiceFactory
         return $this->http ??= new CurlHttpClient();
     }
 
+    public function rdapClient(): RdapClient
+    {
+        return $this->rdap ??= new RdapClient(
+            $this->httpClient(),
+            max(1, $this->app->settings->int('rdap_max_concurrency', RdapClient::DEFAULT_MAX_CONCURRENCY)),
+            max(0, $this->app->settings->int('rdap_queue_wait_ms', RdapClient::DEFAULT_QUEUE_WAIT_MS)),
+            max(0, $this->app->settings->int('rdap_cache_ttl_seconds', RdapClient::DEFAULT_CACHE_TTL_SECONDS)),
+            max(1, $this->app->settings->int('rdap_timeout_seconds', RdapClient::DEFAULT_TIMEOUT_SECONDS))
+        );
+    }
+
     public function toolbox(): Toolbox
     {
-        return $this->toolbox ??= Toolbox::default($this->httpClient());
+        return $this->toolbox ??= Toolbox::default($this->httpClient(), $this->rdapClient());
     }
 
     public function apiKeys(): ApiKeyRepository

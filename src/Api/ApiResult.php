@@ -8,10 +8,12 @@ final class ApiResult
 {
     /**
      * @param array<string, mixed> $payload
+     * @param array<string, string> $headers
      */
     public function __construct(
         public readonly int $status,
-        public readonly array $payload
+        public readonly array $payload,
+        public readonly array $headers = []
     ) {
     }
 

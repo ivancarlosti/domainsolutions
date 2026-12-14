@@ -430,5 +430,16 @@
     "settings.registrars_manual_note": "Registro.br has no API: add its domains manually on the Registrars page and verify them through RDAP.",
     "settings.registrar_rdap_delay": "Registro.br RDAP delay (seconds)",
     "settings.registrar_rdap_delay_help": "Delay between manual Registro.br lookups. Default 5 seconds; increase it if Registro.br rate-limits your IP (1-300).",
-    "settings.registrar_rdap_delay_invalid": "The Registro.br RDAP delay must be between 1 and 300 seconds."
+    "settings.registrar_rdap_delay_invalid": "The Registro.br RDAP delay must be between 1 and 300 seconds.",
+    "settings.rdap": "حماية RDAP",
+    "settings.rdap_help": "تحدّ عدد استدعاءات RDAP الخارجية بين عمال PHP-FPM. تنتظر الطلبات الزائدة قليلاً ثم تتلقى HTTP 429 بدلاً من إشغال الخادم. تُخزَّن الاستجابات الناجحة مؤقتاً لكل عنوان RDAP.",
+    "settings.rdap_max_concurrency": "الحد الأقصى لاستدعاءات RDAP المتزامنة",
+    "settings.rdap_max_concurrency_help": "يُطبَّق على الخادم أو الحاوية بالكامل. الافتراضي 2. النطاق المسموح: 1 إلى 10.",
+    "settings.rdap_queue_wait_ms": "انتظار الطابور (مللي ثانية)",
+    "settings.rdap_queue_wait_ms_help": "كم ينتظر الطلب مكاناً فارغاً في RDAP قبل إرجاع حالة الانشغال. الافتراضي 500 مللي ثانية. النطاق المسموح: 0 إلى 5000.",
+    "settings.rdap_cache_ttl_seconds": "مدة ذاكرة RDAP المؤقتة (ثوانٍ)",
+    "settings.rdap_cache_ttl_seconds_help": "تُعاد استخدام استجابات RDAP الناجحة لهذه المدة. 0 يعطّل التخزين المؤقت. الافتراضي 300.",
+    "settings.rdap_timeout_seconds": "مهلة طلب RDAP (ثوانٍ)",
+    "settings.rdap_timeout_seconds_help": "الحد الأقصى لوقت كل طلب HTTP لـ RDAP، بما في ذلك إعادة التوجيه. الافتراضي 8. النطاق المسموح: 1 إلى 60.",
+    "settings.rdap_invalid": "راجع حدود RDAP: التزامن 1-10، الانتظار 0-5000 مللي ثانية، التخزين 0-86400 ثانية، والمهلة 1-60 ثانية."
 }

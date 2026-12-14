@@ -72,9 +72,20 @@ RUN printf '%s\n' \
   '}' \
   > /etc/nginx/nginx.conf
 
-# Harden PHP defaults and make sure nginx/php-fpm can serve project files
+# Harden PHP defaults, raise the FPM pool above the upstream default of 5
+# workers, recycle workers periodically and make sure nginx/php-fpm can serve
+# project files. The application also bounds concurrent external RDAP calls.
 RUN printf '%s\n' 'expose_php=Off' 'session.use_strict_mode=1' 'session.use_only_cookies=1' \
   > /usr/local/etc/php/conf.d/security.ini \
+  && printf '%s\n' \
+    '[www]' \
+    'pm = dynamic' \
+    'pm.max_children = 20' \
+    'pm.start_servers = 3' \
+    'pm.min_spare_servers = 2' \
+    'pm.max_spare_servers = 6' \
+    'pm.max_requests = 500' \
+  > /usr/local/etc/php-fpm.d/zzz-app.conf \
   && mkdir -p /var/www/html/var \
   && chown -R www-data:www-data /var/www/html
 

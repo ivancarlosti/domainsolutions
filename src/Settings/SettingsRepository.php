@@ -44,6 +44,10 @@ final class SettingsRepository
             'registrar_sync_enabled' => '0',
             'registrar_sync_interval_hours' => '24',
             'registrar_rdap_delay_seconds' => '5',
+            'rdap_max_concurrency' => '2',
+            'rdap_queue_wait_ms' => '500',
+            'rdap_cache_ttl_seconds' => '300',
+            'rdap_timeout_seconds' => '8',
         ];
     }
 

@@ -6,6 +6,7 @@ namespace DomainSolutions\Tools;
 
 use DomainSolutions\Http\HttpClientInterface;
 use DomainSolutions\Http\HttpResponse;
+use DomainSolutions\Http\RequestBusyException;
 
 /**
  * Minimal RDAP client.
@@ -18,8 +19,22 @@ final class RdapClient
 {
     private const BOOTSTRAP = 'https://rdap.org';
 
-    public function __construct(private HttpClientInterface $http)
-    {
+    public const DEFAULT_MAX_CONCURRENCY = 2;
+    public const DEFAULT_QUEUE_WAIT_MS = 500;
+    public const DEFAULT_CACHE_TTL_SECONDS = 300;
+    public const DEFAULT_TIMEOUT_SECONDS = 8;
+
+    public function __construct(
+        private HttpClientInterface $http,
+        private int $maxConcurrency = self::DEFAULT_MAX_CONCURRENCY,
+        private int $queueWaitMs = self::DEFAULT_QUEUE_WAIT_MS,
+        private int $cacheTtlSeconds = self::DEFAULT_CACHE_TTL_SECONDS,
+        private int $timeoutSeconds = self::DEFAULT_TIMEOUT_SECONDS
+    ) {
+        $this->maxConcurrency = max(1, $this->maxConcurrency);
+        $this->queueWaitMs = max(0, $this->queueWaitMs);
+        $this->cacheTtlSeconds = max(0, $this->cacheTtlSeconds);
+        $this->timeoutSeconds = max(1, $this->timeoutSeconds);
     }
 
     /**
@@ -27,7 +42,15 @@ final class RdapClient
      */
     public function lookup(string $target): array
     {
-        [$response, $url] = $this->follow($this->bootstrapUrl($target));
+        try {
+            [$response, $url] = $this->follow($this->bootstrapUrl($target));
+        } catch (RequestBusyException $e) {
+            throw new ToolException(
+                'rate_limited',
+                'RDAP is busy right now. Retry in a moment.',
+                ['retry_after' => $e->retryAfter]
+            );
+        }
         $data = $response->json();
         if ($data === null) {
             throw new ToolException('upstream_error', 'The RDAP service returned a non-JSON response (HTTP ' . $response->status . ').');
@@ -55,11 +78,27 @@ final class RdapClient
     {
         for ($hop = 0; $hop < 4; $hop++) {
             $this->assertAllowedUrl($url);
-            $response = $this->http->request('GET', $url, [
+            $options = [
                 'headers' => ['accept: application/rdap+json'],
-                'timeout' => 15,
-                'retries' => 1,
-            ]);
+                'timeout' => $this->timeoutSeconds,
+                'connect_timeout' => min(3, $this->timeoutSeconds),
+                // A synchronous API call must not sleep through long retry
+                // backoffs; the worker has to return to the pool quickly.
+                'retries' => 0,
+                'gate' => [
+                    'key' => 'rdap',
+                    'limit' => $this->maxConcurrency,
+                    'wait_ms' => $this->queueWaitMs,
+                ],
+            ];
+            if ($this->cacheTtlSeconds > 0) {
+                $options['cache'] = [
+                    'key' => 'rdap:GET:' . $url,
+                    'ttl' => $this->cacheTtlSeconds,
+                    'wait_ms' => $this->queueWaitMs,
+                ];
+            }
+            $response = $this->http->request('GET', $url, $options);
 
             if ($response->status === 0) {
                 throw new ToolException('upstream_error', 'RDAP is unreachable: ' . trim($response->body));

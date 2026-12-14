@@ -36,4 +36,7 @@ $result = $router->handle($method, $path, $headers, $clientIp);
 http_response_code($result->status);
 header('Content-Type: application/json; charset=utf-8');
 header('Cache-Control: no-store, max-age=0');
+foreach ($result->headers as $name => $value) {
+    header($name . ': ' . $value);
+}
 echo $result->json();

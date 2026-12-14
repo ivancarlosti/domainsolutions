@@ -21,13 +21,13 @@ final class Toolbox
         }
     }
 
-    public static function default(HttpClientInterface $http): self
+    public static function default(HttpClientInterface $http, ?RdapClient $rdap = null): self
     {
         return new self(
             new DigTool(new SystemDnsResolver()),
             new NslookupTool(new SystemDnsResolver()),
             new DelvTool(new DohDnsResolver($http)),
-            new RdapTool(new RdapClient($http)),
+            new RdapTool($rdap ?? new RdapClient($http)),
             new WhoisTool(new WhoisClient()),
             new NetcatTool(new NetcatClient())
         );

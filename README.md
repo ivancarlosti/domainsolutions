@@ -176,7 +176,10 @@ The **Toolbox** page runs `dig`, `nslookup`, `delv`, `rdap`, `whois` and `nc`
 equivalents in pure PHP — the image ships no shell binaries. Targets are
 validated before any socket opens and loopback, link-local and cloud metadata
 addresses are refused. DNSSEC is validated by a DNS-over-HTTPS resolver that
-reports the `AD` flag. See [docs/toolbox.md](docs/toolbox.md).
+reports the `AD` flag. RDAP lookups are bounded by a cross-process concurrency
+gate, short queue and response cache so bursts of slow upstream calls return
+HTTP 429 instead of exhausting PHP-FPM workers. See
+[docs/toolbox.md](docs/toolbox.md).
 
 **API access** issues named `/api/v1` keys, each with an optional IPv4/IPv6
 allow-list and a per-key rate limit. The API is off until an administrator

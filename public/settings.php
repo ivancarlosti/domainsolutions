@@ -61,6 +61,41 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
     }
 
+    if (isset($_POST['save_rdap'])) {
+        $maxConcurrency = filter_var(
+            $_POST['rdap_max_concurrency'] ?? '',
+            FILTER_VALIDATE_INT,
+            ['options' => ['min_range' => 1, 'max_range' => 10]]
+        );
+        $queueWait = filter_var(
+            $_POST['rdap_queue_wait_ms'] ?? '',
+            FILTER_VALIDATE_INT,
+            ['options' => ['min_range' => 0, 'max_range' => 5000]]
+        );
+        $cacheTtl = filter_var(
+            $_POST['rdap_cache_ttl_seconds'] ?? '',
+            FILTER_VALIDATE_INT,
+            ['options' => ['min_range' => 0, 'max_range' => 86400]]
+        );
+        $timeout = filter_var(
+            $_POST['rdap_timeout_seconds'] ?? '',
+            FILTER_VALIDATE_INT,
+            ['options' => ['min_range' => 1, 'max_range' => 60]]
+        );
+        if ($maxConcurrency === false || $queueWait === false || $cacheTtl === false || $timeout === false) {
+            $error = $view->t('settings.rdap_invalid');
+        } else {
+            $settings->set('rdap_max_concurrency', (string) $maxConcurrency);
+            $settings->set('rdap_queue_wait_ms', (string) $queueWait);
+            $settings->set('rdap_cache_ttl_seconds', (string) $cacheTtl);
+            $settings->set('rdap_timeout_seconds', (string) $timeout);
+            $settings->forget();
+            Session::flash('success', $view->t('settings.saved'));
+            header('Location: settings.php', true, 303);
+            exit;
+        }
+    }
+
     if (isset($_POST['save_alerts'])) {
         $enabled = isset($_POST['alerts_enabled']) ? '1' : '0';
         $recipients = trim((string) ($_POST['alert_recipients'] ?? ''));
@@ -245,6 +280,37 @@ if (!Crypto::isConfigured()) {
     </form>
 </section>
 
+
+<section class="card">
+    <div class="card-header"><h2><?= $view->e($view->t('settings.rdap')) ?></h2></div>
+    <form method="post" action="settings.php" class="grid-form">
+        <?= $view->csrfField() ?>
+        <div>
+            <label for="rdap_max_concurrency"><?= $view->e($view->t('settings.rdap_max_concurrency')) ?></label>
+            <input id="rdap_max_concurrency" type="number" name="rdap_max_concurrency" min="1" max="10" value="<?= $view->e((string) $settings->int('rdap_max_concurrency', \DomainSolutions\Tools\RdapClient::DEFAULT_MAX_CONCURRENCY)) ?>" required>
+            <p class="field-hint"><?= $view->e($view->t('settings.rdap_max_concurrency_help')) ?></p>
+        </div>
+        <div>
+            <label for="rdap_queue_wait_ms"><?= $view->e($view->t('settings.rdap_queue_wait_ms')) ?></label>
+            <input id="rdap_queue_wait_ms" type="number" name="rdap_queue_wait_ms" min="0" max="5000" value="<?= $view->e((string) $settings->int('rdap_queue_wait_ms', \DomainSolutions\Tools\RdapClient::DEFAULT_QUEUE_WAIT_MS)) ?>" required>
+            <p class="field-hint"><?= $view->e($view->t('settings.rdap_queue_wait_ms_help')) ?></p>
+        </div>
+        <div>
+            <label for="rdap_cache_ttl_seconds"><?= $view->e($view->t('settings.rdap_cache_ttl_seconds')) ?></label>
+            <input id="rdap_cache_ttl_seconds" type="number" name="rdap_cache_ttl_seconds" min="0" max="86400" value="<?= $view->e((string) $settings->int('rdap_cache_ttl_seconds', \DomainSolutions\Tools\RdapClient::DEFAULT_CACHE_TTL_SECONDS)) ?>" required>
+            <p class="field-hint"><?= $view->e($view->t('settings.rdap_cache_ttl_seconds_help')) ?></p>
+        </div>
+        <div>
+            <label for="rdap_timeout_seconds"><?= $view->e($view->t('settings.rdap_timeout_seconds')) ?></label>
+            <input id="rdap_timeout_seconds" type="number" name="rdap_timeout_seconds" min="1" max="60" value="<?= $view->e((string) $settings->int('rdap_timeout_seconds', \DomainSolutions\Tools\RdapClient::DEFAULT_TIMEOUT_SECONDS)) ?>" required>
+            <p class="field-hint"><?= $view->e($view->t('settings.rdap_timeout_seconds_help')) ?></p>
+        </div>
+        <div class="form-actions">
+            <button type="submit" name="save_rdap" value="1" class="btn btn-primary"><?= $view->e($view->t('common.save')) ?></button>
+        </div>
+    </form>
+    <p class="muted small"><?= $view->e($view->t('settings.rdap_help')) ?></p>
+</section>
 
 <section class="card">
     <div class="card-header"><h2><?= $view->e($view->t('settings.registrar_sync')) ?></h2></div>

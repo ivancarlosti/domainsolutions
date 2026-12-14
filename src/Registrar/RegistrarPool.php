@@ -6,6 +6,7 @@ namespace DomainSolutions\Registrar;
 
 use DomainSolutions\Dns\AwsCredentialsRepository;
 use DomainSolutions\Http\CurlHttpClient;
+use DomainSolutions\Http\HttpClientInterface;
 use DomainSolutions\Tools\RdapClient;
 
 final class RegistrarPool
@@ -20,14 +21,16 @@ final class RegistrarPool
         ?array $registrars = null,
         ?AwsCredentialsRepository $awsCredentials = null,
         ?RegistrarRepository $repository = null,
-        int $nicBrLookupDelaySeconds = NicBrRegistrar::DEFAULT_LOOKUP_DELAY_SECONDS
+        int $nicBrLookupDelaySeconds = NicBrRegistrar::DEFAULT_LOOKUP_DELAY_SECONDS,
+        ?HttpClientInterface $http = null,
+        ?RdapClient $rdap = null
     ) {
         if ($registrars !== null) {
             $this->registrars = $registrars;
             return;
         }
 
-        $http = new CurlHttpClient(REGISTRAR_TIMEOUT);
+        $http ??= new CurlHttpClient(REGISTRAR_TIMEOUT);
         $this->registrars = [
             'enom' => new EnomRegistrar($http),
             'opensrs' => new OpenSrsRegistrar($http),
@@ -40,7 +43,7 @@ final class RegistrarPool
             // through RDAP.
             $this->registrars['nicbr'] = new NicBrRegistrar(
                 $repository,
-                new RdapClient($http),
+                $rdap ?? new RdapClient($http),
                 $nicBrLookupDelaySeconds
             );
         }

@@ -4,20 +4,15 @@ declare(strict_types=1);
 
 require __DIR__ . '/bootstrap.php';
 
+use DomainSolutions\Registrar\RegistrarSyncService;
+use DomainSolutions\ServiceFactory;
+
 $options = getopt('', ['provider::', 'due', 'queue']);
-$repository = new \DomainSolutions\Registrar\RegistrarRepository($db, $app->clock);
-$awsCredentials = new \DomainSolutions\Dns\AwsCredentialsRepository($db);
-$pool = new \DomainSolutions\Registrar\RegistrarPool(
-    null,
-    $awsCredentials,
-    $repository,
-    $app->settings->int(
-        'registrar_rdap_delay_seconds',
-        \DomainSolutions\Registrar\NicBrRegistrar::DEFAULT_LOOKUP_DELAY_SECONDS
-    )
-);
-$queue = new \DomainSolutions\Registrar\RegistrarSyncQueue($db, $app->clock, $root);
-$service = new \DomainSolutions\Registrar\RegistrarSyncService(
+$factory = new ServiceFactory($app);
+$repository = $factory->registrars();
+$pool = $factory->registrarPool();
+$queue = $factory->registrarSyncQueue();
+$service = new RegistrarSyncService(
     $repository,
     $pool,
     $root,

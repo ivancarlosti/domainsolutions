@@ -430,5 +430,16 @@
     "settings.registrars_manual_note": "O Registro.br não possui API: adicione os domínios manualmente na página Registradores e verifique pelo RDAP.",
     "settings.registrar_rdap_delay": "Intervalo entre consultas RDAP do Registro.br (segundos)",
     "settings.registrar_rdap_delay_help": "Intervalo entre consultas manuais ao Registro.br. Padrão de 5 segundos; aumente se o Registro.br limitar seu IP (1-300).",
-    "settings.registrar_rdap_delay_invalid": "O intervalo entre consultas RDAP do Registro.br deve estar entre 1 e 300 segundos."
+    "settings.registrar_rdap_delay_invalid": "O intervalo entre consultas RDAP do Registro.br deve estar entre 1 e 300 segundos.",
+    "settings.rdap": "Proteção do RDAP",
+    "settings.rdap_help": "Limita as chamadas externas de RDAP entre os workers do PHP-FPM. Requisições extras aguardam brevemente e recebem HTTP 429 em vez de ocupar o servidor. Respostas bem-sucedidas são cacheadas por URL do RDAP.",
+    "settings.rdap_max_concurrency": "Chamadas RDAP simultâneas (máximo)",
+    "settings.rdap_max_concurrency_help": "Vale para todo o servidor ou contêiner. Padrão 2. Faixa permitida: 1 a 10.",
+    "settings.rdap_queue_wait_ms": "Espera na fila (milissegundos)",
+    "settings.rdap_queue_wait_ms_help": "Quanto tempo uma requisição aguarda uma vaga RDAP antes de retornar ocupado. Padrão 500 ms. Faixa permitida: 0 a 5000.",
+    "settings.rdap_cache_ttl_seconds": "TTL do cache RDAP (segundos)",
+    "settings.rdap_cache_ttl_seconds_help": "Respostas RDAP bem-sucedidas são reutilizadas por esse tempo. 0 desativa o cache. Padrão 300.",
+    "settings.rdap_timeout_seconds": "Timeout da requisição RDAP (segundos)",
+    "settings.rdap_timeout_seconds_help": "Tempo máximo de cada requisição HTTP RDAP, incluindo redirecionamentos. Padrão 8. Faixa permitida: 1 a 60.",
+    "settings.rdap_invalid": "Verifique os limites RDAP: simultaneidade 1-10, espera 0-5000 ms, cache 0-86400 s e timeout 1-60 s."
 }
