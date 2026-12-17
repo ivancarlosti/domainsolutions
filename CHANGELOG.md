@@ -1,3 +1,5 @@
+## [8.17.1](https://github.com/ivancarlosti/domainsolutions/compare/v8.17.0...v8.17.1) (2026-12-17)
+
 # [8.17.0](https://github.com/ivancarlosti/domainsolutions/compare/v8.16.0...v8.17.0) (2026-12-14)
 
 
