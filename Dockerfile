@@ -1,4 +1,4 @@
-FROM php:8.6-fpm-alpine
+FROM php:8.6.0-fpm-alpine
 
 # Runtime packages and build dependencies for the extensions used by the app.
 RUN apk add --no-cache --update nginx git unzip oniguruma libcurl \
@@ -8,7 +8,7 @@ RUN apk add --no-cache --update nginx git unzip oniguruma libcurl \
   && rm -rf /var/cache/apk/* /tmp/*
 
 # Install Composer
-COPY --from=composer:latest /usr/bin/composer /usr/bin/composer
+COPY --from=composer:2.11.4 /usr/bin/composer /usr/bin/composer
 
 WORKDIR /var/www/html
 

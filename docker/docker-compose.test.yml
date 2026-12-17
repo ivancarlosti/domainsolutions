@@ -2,7 +2,7 @@ name: domainsolutions-test
 
 services:
   db:
-    image: mariadb:11.4
+    image: mariadb:12.3.4
     environment:
       MARIADB_ROOT_PASSWORD: root
       MARIADB_DATABASE: domainsolutions_test

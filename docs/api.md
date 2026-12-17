@@ -174,7 +174,7 @@ Returns JSON:
   "status": "ok",
   "app": "Domain Solutions",
   "version": "8.8.1",
-  "php": "8.5.x",
+  "php": "8.6.x",
   "database": "ok",
   "migrations": 9,
   "time": "2026-11-28T00:00:00+00:00"

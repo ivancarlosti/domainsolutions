@@ -56,7 +56,7 @@ php tests/auth_test.php
 docker compose -f docker/docker-compose.test.yml run --rm app
 ```
 
-The compose file builds the production image, starts MariaDB 11.4, mounts the
+The compose file builds the production image, starts MariaDB 12.3.4, mounts the
 `tests/` directory over the image (the image itself excludes `tests/` through
 `.dockerignore`) and runs `tests/integration.php` with `AUTH_METHOD=none`, so the
 suite never depends on real sign-in credentials. Because the code under test is

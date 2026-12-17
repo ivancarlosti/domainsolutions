@@ -68,8 +68,8 @@ Simplified Chinese, Hindi and Arabic (RTL), with light, dark and system themes.
 ## Requirements
 
 * Docker Compose
-* PHP 8.5 (bundled in the image) with mysqli, mbstring and curl
-* MySQL 8 / MariaDB 11
+* PHP 8.6 (bundled in the image) with mysqli, mbstring and curl
+* MySQL 8 / MariaDB 12.3
 * An AWS Route 53 hosted zone for DDNS
 * Optional: Keycloak for SSO
 * Optional: ENOM, OpenSRS, OpenProvider or 101Domain reseller credentials

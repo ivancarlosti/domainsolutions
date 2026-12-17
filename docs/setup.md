@@ -3,7 +3,7 @@
 ## Requirements
 
 * Docker Compose
-* MySQL 8 / MariaDB 11
+* MySQL 8 / MariaDB 12.3
 * An HTTPS reverse proxy for production
 * Optional Keycloak realm/client for SSO
 * Optional AWS Route 53 hosted zone
