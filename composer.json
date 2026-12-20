@@ -5,6 +5,7 @@
     "license": "MIT",
     "require": {
         "php": "^8.5",
+        "ext-mbstring": "*",
         "aws/aws-sdk-php": "^3.0",
         "phpmailer/phpmailer": "^7.2"
     },
